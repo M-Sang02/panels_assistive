@@ -271,9 +271,10 @@ class ExpansionSettingsActivity : Activity() {
                 val icon = when (shortcut.type) {
                     PanelItemType.APP -> ComponentName.unflattenFromString(shortcut.value)
                         ?.let { packageManager.getActivityIcon(it) }
-                    PanelItemType.SHORTCUT -> Intent.parseUri(shortcut.value, 0)
-                        .resolveActivity(packageManager)
-                        ?.let { packageManager.getActivityIcon(it) }
+                    PanelItemType.SHORTCUT -> LauncherShortcut.shortcutIcon(
+                        this@ExpansionSettingsActivity,
+                        shortcut.value
+                    )
                     else -> null
                 }
                 setImageDrawable(icon ?: packageManager.getDefaultActivityIcon())

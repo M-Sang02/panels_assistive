@@ -9,7 +9,10 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.net.Uri
@@ -17,6 +20,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -100,7 +104,17 @@ data class WidgetPanelPage(
     val areaPaddingDp: Int = 0,
     val backgroundOpacity: Int = 78,
     val backgroundColor: Int = 0xFF152438.toInt(),
-    val kind: String = PanelKind.WIDGET
+    val kind: String = PanelKind.WIDGET,
+    // Appearance is owned by each panel: the rim, corner radius and blur
+    // tuned on one panel never follow the others. Fresh installs start
+    // border-less with the widget panel blurring the full screen behind it.
+    val cornerDp: Int = 26,
+    val borderEnabled: Boolean = false,
+    val borderAlpha: Int = 65,
+    val borderWidthDp: Float = 1f,
+    val blurEnabled: Boolean = true,
+    val blurRadius: Int = 24,
+    val blurScope: String = AppPrefs.BLUR_SCOPE_SCREEN
 )
 
 internal object PanelViewportMetrics {
@@ -1106,7 +1120,25 @@ object AppPrefs {
                             jsonPage.optInt("areaPaddingDp", 0).coerceIn(0, 100),
                             jsonPage.optInt("backgroundOpacity", 78).coerceIn(0, 100),
                             jsonPage.optInt("backgroundColor", 0xFF152438.toInt()),
-                            jsonPage.optString("kind", PanelKind.WIDGET)
+                            jsonPage.optString("kind", PanelKind.WIDGET),
+                            // Panels saved before the split inherit the rim and
+                            // blur the widget popup currently uses.
+                            jsonPage.optInt("cornerDp", popupPanelCorner(context))
+                                .coerceIn(0, 48),
+                            jsonPage.optBoolean(
+                                "borderEnabled",
+                                widgetPanelBorderEnabled(context)
+                            ),
+                            jsonPage.optInt("borderAlpha", widgetPanelBorderAlpha(context))
+                                .coerceIn(0, 255),
+                            jsonPage.optDouble(
+                                "borderWidthDp",
+                                widgetPanelBorderWidth(context).toDouble()
+                            ).toFloat().coerceIn(0.5f, 3f),
+                            jsonPage.optBoolean("blurEnabled", widgetPanelBlurEnabled(context)),
+                            jsonPage.optInt("blurRadius", widgetPanelBlurRadius(context))
+                                .coerceIn(0, 80),
+                            jsonPage.optString("blurScope", widgetPanelBlurScope(context))
                         )
                     )
                 }
@@ -1154,6 +1186,20 @@ object AppPrefs {
                     .put("backgroundOpacity", page.backgroundOpacity.coerceIn(0, 100))
                     .put("backgroundColor", page.backgroundColor)
                     .put("kind", if (page.kind == PanelKind.APP) PanelKind.APP else PanelKind.WIDGET)
+                    .put("cornerDp", page.cornerDp.coerceIn(0, 48))
+                    .put("borderEnabled", page.borderEnabled)
+                    .put("borderAlpha", page.borderAlpha.coerceIn(0, 255))
+                    .put("borderWidthDp", page.borderWidthDp.coerceIn(0.5f, 3f).toDouble())
+                    .put("blurEnabled", page.blurEnabled)
+                    .put("blurRadius", page.blurRadius.coerceIn(0, 80))
+                    .put(
+                        "blurScope",
+                        if (page.blurScope == AppPrefs.BLUR_SCOPE_SCREEN) {
+                            AppPrefs.BLUR_SCOPE_SCREEN
+                        } else {
+                            AppPrefs.BLUR_SCOPE_PANEL
+                        }
+                    )
                     .put("items", items)
             )
         }
@@ -1193,6 +1239,15 @@ object AppPrefs {
         // fresh panel never looks identical to the one created before it.
         val background = panelPalette[pages.size % panelPalette.size]
         val opacity = popupPanelOpacity(context)
+        // A new panel starts with the look currently used by the widget popup,
+        // then keeps its own copy for later edits.
+        val corner = popupPanelCorner(context)
+        val borderOn = widgetPanelBorderEnabled(context)
+        val borderAlpha = widgetPanelBorderAlpha(context)
+        val borderWidth = widgetPanelBorderWidth(context)
+        val blurOn = widgetPanelBlurEnabled(context)
+        val blurRadius = widgetPanelBlurRadius(context)
+        val blurScope = widgetPanelBlurScope(context)
         val page = if (kind == PanelKind.APP) {
             WidgetPanelPage(
                 id = UUID.randomUUID().toString(),
@@ -1206,7 +1261,16 @@ object AppPrefs {
                 areaRows = 5,
                 areaPaddingDp = 0,
                 backgroundOpacity = opacity,
-                backgroundColor = background
+                backgroundColor = background,
+                cornerDp = corner,
+                borderEnabled = borderOn,
+                borderAlpha = borderAlpha,
+                borderWidthDp = borderWidth,
+                blurEnabled = blurOn,
+                blurRadius = blurRadius,
+                // App panels blur only inside themselves; only the widget
+                // panel defaults to blurring the full screen behind it.
+                blurScope = AppPrefs.BLUR_SCOPE_PANEL
             )
         } else {
             WidgetPanelPage(
@@ -1214,7 +1278,14 @@ object AppPrefs {
                 name = name,
                 kind = PanelKind.WIDGET,
                 backgroundOpacity = opacity,
-                backgroundColor = background
+                backgroundColor = background,
+                cornerDp = corner,
+                borderEnabled = borderOn,
+                borderAlpha = borderAlpha,
+                borderWidthDp = borderWidth,
+                blurEnabled = blurOn,
+                blurRadius = blurRadius,
+                blurScope = blurScope
             )
         }
         savePanelPages(context, landscape, pages + page, page.id)
@@ -1332,8 +1403,10 @@ object AppPrefs {
         store(context).edit().putBoolean(KEY_WIDGET_POPUP_ENABLED, enabled).apply()
     }
 
+    // Blur is on by default: the shared panels (expansion, sliders) blur
+    // inside themselves, the widget popup blurs the full screen behind it.
     fun popupBlurEnabled(context: Context) =
-        store(context).getBoolean(KEY_POPUP_BLUR, false)
+        store(context).getBoolean(KEY_POPUP_BLUR, true)
 
     fun setPopupBlurEnabled(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_POPUP_BLUR, enabled).apply()
@@ -1347,7 +1420,7 @@ object AppPrefs {
     }
 
     fun popupBlurScope(context: Context) =
-        store(context).getString(KEY_POPUP_BLUR_SCOPE, BLUR_SCOPE_SCREEN) ?: BLUR_SCOPE_SCREEN
+        store(context).getString(KEY_POPUP_BLUR_SCOPE, BLUR_SCOPE_PANEL) ?: BLUR_SCOPE_PANEL
 
     fun setPopupBlurScope(context: Context, scope: String) {
         require(scope == BLUR_SCOPE_SCREEN || scope == BLUR_SCOPE_PANEL)
@@ -1356,7 +1429,7 @@ object AppPrefs {
 
     /** Widget popup has its own blur so it can be tuned independently of the shared panels. */
     fun widgetPanelBlurEnabled(context: Context) =
-        store(context).getBoolean(KEY_WIDGET_PANEL_BLUR, false)
+        store(context).getBoolean(KEY_WIDGET_PANEL_BLUR, true)
 
     fun setWidgetPanelBlurEnabled(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_WIDGET_PANEL_BLUR, enabled).apply()
@@ -1370,7 +1443,7 @@ object AppPrefs {
     }
 
     fun widgetPanelBlurScope(context: Context) =
-        store(context).getString(KEY_WIDGET_PANEL_BLUR_SCOPE, BLUR_SCOPE_PANEL) ?: BLUR_SCOPE_PANEL
+        store(context).getString(KEY_WIDGET_PANEL_BLUR_SCOPE, BLUR_SCOPE_SCREEN) ?: BLUR_SCOPE_SCREEN
 
     fun setWidgetPanelBlurScope(context: Context, scope: String) {
         require(scope == BLUR_SCOPE_SCREEN || scope == BLUR_SCOPE_PANEL)
@@ -1461,7 +1534,8 @@ object AppPrefs {
     }
 
     // One shared switch for the light 1dp rim drawn around every overlay panel.
-    fun panelBorderEnabled(context: Context) = store(context).getBoolean(KEY_PANEL_BORDER, true)
+    // Fresh installs start without the white rim; it stays one tap away.
+    fun panelBorderEnabled(context: Context) = store(context).getBoolean(KEY_PANEL_BORDER, false)
     fun setPanelBorderEnabled(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_PANEL_BORDER, enabled).apply()
     }
@@ -1480,7 +1554,7 @@ object AppPrefs {
     // The widget popup has its own rim settings; toggling it never touches the
     // expansion/brightness panels.
     fun widgetPanelBorderEnabled(context: Context) =
-        store(context).getBoolean(KEY_WIDGET_BORDER, true)
+        store(context).getBoolean(KEY_WIDGET_BORDER, false)
     fun setWidgetPanelBorderEnabled(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_WIDGET_BORDER, enabled).apply()
     }
@@ -2457,7 +2531,14 @@ object AppPrefs {
             id = if (landscape) "landscape-default" else "portrait-default",
             name = context.getString(R.string.default_panel_name),
             backgroundOpacity = popupPanelOpacity(context),
-            backgroundColor = popupPanelColor(context)
+            backgroundColor = popupPanelColor(context),
+            cornerDp = popupPanelCorner(context),
+            borderEnabled = widgetPanelBorderEnabled(context),
+            borderAlpha = widgetPanelBorderAlpha(context),
+            borderWidthDp = widgetPanelBorderWidth(context),
+            blurEnabled = widgetPanelBlurEnabled(context),
+            blurRadius = widgetPanelBlurRadius(context),
+            blurScope = widgetPanelBlurScope(context)
         )
     )
 
@@ -2736,6 +2817,17 @@ object ActionDispatcher {
     private fun dispatchSelectedShortcut(context: Context, action: String) {
         try {
             val value = Uri.decode(action.split(':', limit = 3).getOrNull(1).orEmpty())
+            if (LauncherShortcut.isLauncherShortcut(value)) {
+                if (LauncherShortcut.launch(context, value)) return
+                // The assistant/launcher role was revoked since the shortcut
+                // was saved: open the app instead of failing silently.
+                val packageName = LauncherShortcut.decode(value)?.first
+                    ?: throw IllegalArgumentException("Invalid launcher shortcut")
+                val fallback = context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?: throw IllegalArgumentException("Shortcut host unavailable")
+                context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            }
             context.startActivity(
                 Intent.parseUri(value, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
@@ -2880,6 +2972,85 @@ object ActionDispatcher {
             @Suppress("DEPRECATION")
             vibrator.vibrate(duration)
         }
+    }
+}
+
+/**
+ * Chrome's "Thẻ mới"/"Thẻ ẩn danh mới", Cốc Cốc's private tab and similar
+ * entries are dynamic shortcuts: Android hides both their intent and their
+ * existence from ordinary apps. Only the default launcher or the active
+ * voice-interaction service (Panels registers one) may list and start them
+ * through LauncherApps. Saved entries therefore carry a launcher-shortcut URI
+ * instead of a serialized intent.
+ */
+object LauncherShortcut {
+    private const val PREFIX = "panels-launcher-shortcut://"
+
+    fun isLauncherShortcut(value: String?): Boolean = value?.startsWith(PREFIX) == true
+
+    fun encode(packageName: String, shortcutId: String): String =
+        PREFIX + Uri.encode(packageName) + "/" + Uri.encode(shortcutId)
+
+    fun decode(value: String): Pair<String, String>? {
+        if (!isLauncherShortcut(value)) return null
+        val rest = value.substring(PREFIX.length)
+        val slash = rest.indexOf('/')
+        if (slash <= 0) return null
+        val packageName = Uri.decode(rest.substring(0, slash))
+        val shortcutId = Uri.decode(rest.substring(slash + 1))
+        if (packageName.isEmpty() || shortcutId.isEmpty()) return null
+        return packageName to shortcutId
+    }
+
+    private fun launcherApps(context: Context): LauncherApps? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) null
+        else context.getSystemService(LauncherApps::class.java)
+
+    /** True while Panels is the default launcher or the current assistant. */
+    fun hasAccess(context: Context): Boolean = runCatching {
+        launcherApps(context)?.hasShortcutHostPermission() == true
+    }.getOrDefault(false)
+
+    fun launch(context: Context, value: String): Boolean {
+        val (packageName, shortcutId) = decode(value) ?: return false
+        val service = launcherApps(context) ?: return false
+        return runCatching {
+            service.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Manifest, dynamic and pinned shortcuts of every launcher app. */
+    fun queryAll(context: Context): List<ShortcutInfo> {
+        if (!hasAccess(context)) return emptyList()
+        val service = launcherApps(context) ?: return emptyList()
+        val query = LauncherApps.ShortcutQuery().apply {
+            setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+            )
+        }
+        return runCatching {
+            service.getShortcuts(query, Process.myUserHandle())
+        }.getOrNull() ?: emptyList()
+    }
+
+    /** Launcher shortcuts borrow their app icon for panels and previews. */
+    fun icon(context: Context, value: String): Drawable? {
+        val packageName = decode(value)?.first ?: return null
+        return runCatching {
+            context.packageManager.getApplicationIcon(packageName)
+        }.getOrNull()
+    }
+
+    /** Icon of any stored shortcut value: intent URI or launcher shortcut. */
+    fun shortcutIcon(context: Context, value: String): Drawable? {
+        if (isLauncherShortcut(value)) return icon(context, value)
+        return runCatching {
+            Intent.parseUri(value, 0).resolveActivity(context.packageManager)
+                ?.let { context.packageManager.getActivityIcon(it) }
+        }.getOrNull()
     }
 }
 

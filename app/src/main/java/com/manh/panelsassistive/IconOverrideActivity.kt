@@ -279,9 +279,7 @@ class IconOverrideActivity : Activity() {
         when (entry.type) {
             PanelItemType.APP -> ComponentName.unflattenFromString(entry.value)
                 ?.let { packageManager.getActivityIcon(it) }
-            else -> Intent.parseUri(entry.value, 0)
-                .resolveActivity(packageManager)
-                ?.let { packageManager.getActivityIcon(it) }
+            else -> LauncherShortcut.shortcutIcon(this, entry.value)
         }
     } catch (_: Exception) {
         null

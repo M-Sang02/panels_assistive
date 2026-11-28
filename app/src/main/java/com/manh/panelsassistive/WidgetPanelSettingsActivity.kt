@@ -310,7 +310,8 @@ class WidgetPanelSettingsActivity : Activity() {
         val page = selectedPage()
         addView(text("Nền bảng", 16, this@WidgetPanelSettingsActivity.foreground, true))
         addView(text(
-            "Mỗi bảng có nền riêng. Bảng mới tự nhận một màu nền mới; bo góc và viền riêng của bảng tiện ích.",
+            "Mỗi bảng có nền, bo góc, viền và làm mờ riêng; chỉnh bảng nào chỉ đổi bảng đó. " +
+                "Bảng mới tự nhận một màu nền mới.",
             12,
             secondary
         ).apply { setPadding(0, dp(6), 0, dp(2)) })
@@ -350,7 +351,7 @@ class WidgetPanelSettingsActivity : Activity() {
             })
         })
         val cornerValue = text(
-            "${AppPrefs.popupPanelCorner(this@WidgetPanelSettingsActivity)}dp",
+            "${page.cornerDp}dp",
             13,
             GlassUi.ACCENT,
             true
@@ -359,13 +360,12 @@ class WidgetPanelSettingsActivity : Activity() {
         addView(cornerValue)
         addView(GlassUi.slider(this@WidgetPanelSettingsActivity).apply {
             max = 48
-            progress = AppPrefs.popupPanelCorner(this@WidgetPanelSettingsActivity)
+            progress = page.cornerDp
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    AppPrefs.setPopupPanelCorner(this@WidgetPanelSettingsActivity, progress)
                     cornerValue.text = "${progress}dp"
-                    updatePreviewBackground()
+                    updatePage { it.copy(cornerDp = progress) }
                     refreshPopupSurface()
                 }
 
@@ -383,34 +383,31 @@ class WidgetPanelSettingsActivity : Activity() {
             )
             addView(GlassUi.switch(
                 this@WidgetPanelSettingsActivity,
-                AppPrefs.widgetPanelBorderEnabled(this@WidgetPanelSettingsActivity)
+                page.borderEnabled
             ) { enabled ->
-                AppPrefs.setWidgetPanelBorderEnabled(this@WidgetPanelSettingsActivity, enabled)
-                updatePreviewBackground()
+                updatePage { it.copy(borderEnabled = enabled) }
                 refreshPopupSurface()
             }.apply { contentDescription = "Bật tắt viền trắng bảng tiện ích" })
         })
         addView(text(
-            "Viền này chỉ thuộc bảng tiện ích, không ảnh hưởng các bảng khác. " +
+            "Viền này chỉ thuộc bảng đang chọn, không ảnh hưởng các bảng khác. " +
                 "Chỉnh độ đậm và độ dày riêng bên dưới.",
             12,
             GlassUi.TEXT_MUTED
         ))
-        val borderAlphaValue = text("${borderAlphaPercent()}%", 13, GlassUi.ACCENT, true)
+        val borderAlphaValue = text("${borderAlphaPercent(page)}%", 13, GlassUi.ACCENT, true)
         addView(text("Độ đậm viền", 13, secondary, true).apply { setPadding(0, dp(12), 0, 0) })
         addView(borderAlphaValue)
         addView(GlassUi.slider(this@WidgetPanelSettingsActivity).apply {
             max = 100
-            progress = borderAlphaPercent()
+            progress = borderAlphaPercent(page)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    AppPrefs.setWidgetPanelBorderAlpha(
-                        this@WidgetPanelSettingsActivity,
-                        (progress * 255 / 100).coerceIn(0, 255)
-                    )
                     borderAlphaValue.text = "$progress%"
-                    updatePreviewBackground()
+                    updatePage {
+                        it.copy(borderAlpha = (progress * 255 / 100).coerceIn(0, 255))
+                    }
                     refreshPopupSurface()
                 }
 
@@ -419,7 +416,7 @@ class WidgetPanelSettingsActivity : Activity() {
             })
         })
         val borderWidthValue = text(
-            borderWidthLabel(AppPrefs.widgetPanelBorderWidth(this@WidgetPanelSettingsActivity)),
+            borderWidthLabel(page.borderWidthDp),
             13,
             GlassUi.ACCENT,
             true
@@ -428,14 +425,13 @@ class WidgetPanelSettingsActivity : Activity() {
         addView(borderWidthValue)
         addView(GlassUi.slider(this@WidgetPanelSettingsActivity).apply {
             max = 5
-            progress = borderWidthProgress()
+            progress = borderWidthProgress(page)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
                     val width = 0.5f + progress * 0.5f
-                    AppPrefs.setWidgetPanelBorderWidth(this@WidgetPanelSettingsActivity, width)
                     borderWidthValue.text = borderWidthLabel(width)
-                    updatePreviewBackground()
+                    updatePage { it.copy(borderWidthDp = width) }
                     refreshPopupSurface()
                 }
 
@@ -443,36 +439,36 @@ class WidgetPanelSettingsActivity : Activity() {
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
             })
         })
-        addView(widgetBlurSection())
+        addView(widgetBlurSection(page))
     }
 
-    private fun widgetBlurSection(): LinearLayout =
+    private fun widgetBlurSection(page: WidgetPanelPage): LinearLayout =
         LinearLayout(this@WidgetPanelSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
             addView(GlassUi.divider(this@WidgetPanelSettingsActivity))
             addView(text("Làm mờ nền bảng", 13, secondary, true))
             addView(text(
-                "Tách riêng với mục Hiệu ứng; có thể chọn mờ toàn màn hình hoặc chỉ trong phạm vi bảng.",
+                "Tách riêng với mục Hiệu ứng và chỉ áp dụng cho bảng đang chọn; có thể chọn mờ toàn màn hình hoặc chỉ trong phạm vi bảng.",
                 12,
                 GlassUi.TEXT_MUTED
             ).apply { setPadding(0, dp(4), 0, dp(2)) })
             val supported = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-            val enabled = AppPrefs.widgetPanelBlurEnabled(this@WidgetPanelSettingsActivity) && supported
+            val enabled = page.blurEnabled && supported
             val blurValue = text(
-                AppPrefs.widgetPanelBlurRadius(this@WidgetPanelSettingsActivity).toString(),
+                page.blurRadius.toString(),
                 13,
                 GlassUi.ACCENT,
                 true
             )
             val blurSlider = GlassUi.slider(this@WidgetPanelSettingsActivity).apply {
                 max = 80
-                progress = AppPrefs.widgetPanelBlurRadius(this@WidgetPanelSettingsActivity)
+                progress = page.blurRadius
                 isEnabled = enabled
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (!fromUser) return
-                        AppPrefs.setWidgetPanelBlurRadius(this@WidgetPanelSettingsActivity, progress)
                         blurValue.text = progress.toString()
+                        updatePage { it.copy(blurRadius = progress) }
                         refreshPopupSurface()
                     }
 
@@ -490,8 +486,7 @@ class WidgetPanelSettingsActivity : Activity() {
             lateinit var screenChip: TextView
             lateinit var panelChip: TextView
             fun refreshScope() {
-                val panel = AppPrefs.widgetPanelBlurScope(this@WidgetPanelSettingsActivity) ==
-                    AppPrefs.BLUR_SCOPE_PANEL
+                val panel = selectedPage().blurScope == AppPrefs.BLUR_SCOPE_PANEL
                 screenChip.isSelected = !panel
                 screenChip.setTextColor(if (!panel) GlassUi.ACCENT else GlassUi.TEXT_MUTED)
                 screenChip.background = GlassUi.tabSurface(this@WidgetPanelSettingsActivity, !panel)
@@ -500,10 +495,15 @@ class WidgetPanelSettingsActivity : Activity() {
                 panelChip.background = GlassUi.tabSurface(this@WidgetPanelSettingsActivity, panel)
             }
             fun chooseScope(panel: Boolean) {
-                AppPrefs.setWidgetPanelBlurScope(
-                    this@WidgetPanelSettingsActivity,
-                    if (panel) AppPrefs.BLUR_SCOPE_PANEL else AppPrefs.BLUR_SCOPE_SCREEN
-                )
+                updatePage {
+                    it.copy(
+                        blurScope = if (panel) {
+                            AppPrefs.BLUR_SCOPE_PANEL
+                        } else {
+                            AppPrefs.BLUR_SCOPE_SCREEN
+                        }
+                    )
+                }
                 refreshScope()
                 refreshPopupSurface()
             }
@@ -527,7 +527,7 @@ class WidgetPanelSettingsActivity : Activity() {
             controls.addView(blurSlider)
             refreshScope()
             addView(GlassUi.switch(this@WidgetPanelSettingsActivity, enabled) { on ->
-                AppPrefs.setWidgetPanelBlurEnabled(this@WidgetPanelSettingsActivity, on)
+                updatePage { it.copy(blurEnabled = on) }
                 controls.visibility = if (on) View.VISIBLE else View.GONE
                 blurSlider.isEnabled = on
                 refreshPopupSurface()
@@ -550,17 +550,23 @@ class WidgetPanelSettingsActivity : Activity() {
         val alpha = (page.backgroundOpacity.coerceIn(0, 100) * 255 / 100).coerceIn(0, 255)
         previewGrid.background = GradientDrawable().apply {
             setColor(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)))
-            cornerRadius = dp(AppPrefs.popupPanelCorner(this@WidgetPanelSettingsActivity)).toFloat()
-            GlassUi.applyWidgetPanelBorder(this@WidgetPanelSettingsActivity, this)
+            cornerRadius = dp(page.cornerDp).toFloat()
+            GlassUi.applyWidgetPanelBorder(
+                this@WidgetPanelSettingsActivity,
+                this,
+                page.borderEnabled,
+                page.borderAlpha,
+                page.borderWidthDp
+            )
         }
         updatePopupChips(color)
     }
 
-    private fun borderAlphaPercent(): Int = AppPrefs.widgetPanelBorderAlpha(this) * 100 / 255
+    private fun borderAlphaPercent(page: WidgetPanelPage): Int = page.borderAlpha * 100 / 255
 
     /** 0..5 maps to 0.5dp..3dp. */
-    private fun borderWidthProgress(): Int =
-        ((AppPrefs.widgetPanelBorderWidth(this) - 0.5f) / 0.5f).toInt().coerceIn(0, 5)
+    private fun borderWidthProgress(page: WidgetPanelPage): Int =
+        ((page.borderWidthDp - 0.5f) / 0.5f).toInt().coerceIn(0, 5)
 
     private fun borderWidthLabel(width: Float): String {
         val rounded = (width * 2).toInt() / 2f
@@ -1017,9 +1023,10 @@ class WidgetPanelSettingsActivity : Activity() {
                         val drawable = when (item.type) {
                             PanelItemType.APP -> ComponentName.unflattenFromString(item.value)
                                 ?.let { packageManager.getActivityIcon(it) }
-                            PanelItemType.SHORTCUT -> Intent.parseUri(item.value, 0)
-                                .resolveActivity(packageManager)
-                                ?.let { packageManager.getActivityIcon(it) }
+                            PanelItemType.SHORTCUT -> LauncherShortcut.shortcutIcon(
+                                this@WidgetPanelSettingsActivity,
+                                item.value
+                            )
                             else -> null
                         }
                         setImageDrawable(IconPacks.resolve(this@WidgetPanelSettingsActivity, item.type, item.value, drawable ?: packageManager.getDefaultActivityIcon(), iconSize))

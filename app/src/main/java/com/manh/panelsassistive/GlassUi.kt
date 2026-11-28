@@ -132,15 +132,15 @@ object GlassUi {
         )
     }
 
-    /** The widget popup keeps its own rim so it can differ from the other panels. */
-    fun applyWidgetPanelBorder(context: Context, drawable: GradientDrawable) {
-        applyBorder(
-            context,
-            drawable,
-            AppPrefs.widgetPanelBorderEnabled(context),
-            AppPrefs.widgetPanelBorderAlpha(context),
-            AppPrefs.widgetPanelBorderWidth(context)
-        )
+    /** Each widget panel passes its own rim so editing one leaves the rest alone. */
+    fun applyWidgetPanelBorder(
+        context: Context,
+        drawable: GradientDrawable,
+        enabled: Boolean = AppPrefs.widgetPanelBorderEnabled(context),
+        alpha: Int = AppPrefs.widgetPanelBorderAlpha(context),
+        widthDp: Float = AppPrefs.widgetPanelBorderWidth(context)
+    ) {
+        applyBorder(context, drawable, enabled, alpha, widthDp)
     }
 
     private fun applyBorder(

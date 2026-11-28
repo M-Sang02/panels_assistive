@@ -89,6 +89,9 @@ class FloatBallService : Service() {
     private var screenSearchActive = false
     private var widgetHostListening = false
     private var crossWindowBlurListener: Consumer<Boolean>? = null
+    /** Surfaces whose blur the device proved it cannot render this session. */
+    private var unsupportedBlurSwitchedOff = false
+    private var unsupportedWidgetBlurSwitchedOff = false
     private var brightnessPermissionPrompted = false
     private var longPressTriggered = false
     private var tapCount = 0
@@ -1264,9 +1267,9 @@ class FloatBallService : Service() {
         val shortcutEntries = AppPrefs.expansionShortcuts(this)
             .mapIndexedNotNull { index, shortcut -> shortcut?.let { index to it } }
         val shortcutRows = shortcutEntries.chunked(4)
-        // Toggle row (30dp + 3dp) + area padding, then 54dp rows with 4dp gaps.
+        // Toggle row (30dp + 3dp) + area padding, then 44dp rows with 3dp gaps.
         val shortcutHeightDp = if (shortcutRows.isEmpty()) 0 else {
-            38 + shortcutRows.size * 54 + (shortcutRows.size - 1) * 4
+            38 + shortcutRows.size * 44 + (shortcutRows.size - 1) * 3
         }
         val maxHeightPx = resources.displayMetrics.heightPixels - dp(80)
         val expandedHeightPx = minOf(dp(baseHeightDp + shortcutHeightDp), maxHeightPx)
@@ -1280,7 +1283,7 @@ class FloatBallService : Service() {
                 val shortcutRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    if (rowIndex > 0) setPadding(0, dp(4), 0, 0)
+                    if (rowIndex > 0) setPadding(0, dp(3), 0, 0)
                 }
                 rowShortcuts.forEach { (_, shortcut) ->
                     val cell = FrameLayout(this).apply {
@@ -1288,8 +1291,8 @@ class FloatBallService : Service() {
                         val shortcutView = createPanelShortcut(
                             PanelItem(shortcut.type, shortcut.value, shortcut.label),
                             showLabel = false,
-                            tileWidthDp = 52,
-                            tileHeightDp = 52
+                            tileWidthDp = 44,
+                            tileHeightDp = 44
                         )
                         addView(shortcutView, FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -1326,7 +1329,7 @@ class FloatBallService : Service() {
                             true
                         }
                     }
-                    shortcutRow.addView(cell, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+                    shortcutRow.addView(cell, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                         setMargins(dp(3), 0, dp(3), 0)
                     })
                 }
@@ -1367,7 +1370,7 @@ class FloatBallService : Service() {
             ))
         }
         // Slider columns + mode pill + panel padding, then the optional
-        // shortcut block (toggle + 54dp rows).
+        // shortcut block (toggle + 44dp rows).
         showOverlayPanel(
             scroll,
             dp(widthDp),
@@ -1592,8 +1595,9 @@ class FloatBallService : Service() {
         return panelBackground(
             target?.backgroundColor ?: AppPrefs.popupPanelColor(this),
             target?.backgroundOpacity ?: AppPrefs.popupPanelOpacity(this),
-            AppPrefs.popupPanelCorner(this),
-            widgetPanel = true
+            target?.cornerDp ?: AppPrefs.popupPanelCorner(this),
+            widgetPanel = true,
+            page = target
         )
     }
 
@@ -1607,13 +1611,20 @@ class FloatBallService : Service() {
         color: Int,
         opacity: Int,
         corner: Int,
-        widgetPanel: Boolean = false
+        widgetPanel: Boolean = false,
+        page: WidgetPanelPage? = null
     ) = GradientDrawable().apply {
         val alpha = opacity.coerceIn(0, 100) * 255 / 100
         setColor(Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color)))
         cornerRadius = dp(corner).toFloat()
         if (widgetPanel) {
-            GlassUi.applyWidgetPanelBorder(this@FloatBallService, this)
+            GlassUi.applyWidgetPanelBorder(
+                this@FloatBallService,
+                this,
+                page?.borderEnabled ?: AppPrefs.widgetPanelBorderEnabled(this@FloatBallService),
+                page?.borderAlpha ?: AppPrefs.widgetPanelBorderAlpha(this@FloatBallService),
+                page?.borderWidthDp ?: AppPrefs.widgetPanelBorderWidth(this@FloatBallService)
+            )
         } else {
             GlassUi.applyPanelBorder(this@FloatBallService, this)
         }
@@ -2079,9 +2090,10 @@ class FloatBallService : Service() {
                     val icon = when (item.type) {
                         PanelItemType.APP -> ComponentName.unflattenFromString(item.value)
                             ?.let { packageManager.getActivityIcon(it) }
-                        PanelItemType.SHORTCUT -> Intent.parseUri(item.value, 0)
-                            .resolveActivity(packageManager)
-                            ?.let { packageManager.getActivityIcon(it) }
+                        PanelItemType.SHORTCUT -> LauncherShortcut.shortcutIcon(
+                            this@FloatBallService,
+                            item.value
+                        )
                         else -> null
                     }
                     val fallback = icon ?: packageManager.getDefaultActivityIcon()
@@ -2136,6 +2148,18 @@ class FloatBallService : Service() {
                 val component = ComponentName.unflattenFromString(item.value)
                     ?: throw IllegalArgumentException("Invalid app component")
                 FloatingApps.open(this, component, longPress, launchTriggerPoint())
+                return
+            }
+            if (item.type == PanelItemType.SHORTCUT &&
+                LauncherShortcut.isLauncherShortcut(item.value)
+            ) {
+                if (!LauncherShortcut.launch(this, item.value)) {
+                    // Assistant/launcher role was revoked: open the owning app.
+                    val packageName = LauncherShortcut.decode(item.value)?.first
+                    val fallback = packageName?.let { packageManager.getLaunchIntentForPackage(it) }
+                        ?: throw IllegalArgumentException("Shortcut host unavailable")
+                    startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 return
             }
             val intent = when (item.type) {
@@ -2513,21 +2537,36 @@ class FloatBallService : Service() {
 
 
     private fun applyPopupBlur(window: android.view.Window, surface: OverlaySurface = overlaySurface) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val widgetSurface = surface == OverlaySurface.WIDGETS
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // Blur cannot render below Android 12: keep it switched off so the
+            // glass never waits on a pipeline that does not exist.
+            switchOffUnsupportedBlur(widgetSurface)
+            return
+        }
+        // The widget surface follows the page on screen; old installs fall back
+        // to the shared widget blur until the page is first saved.
+        val widgetPage = if (widgetSurface) selectedPanelPage() else null
+        val widgetBlurEnabled = widgetPage?.blurEnabled ?: AppPrefs.widgetPanelBlurEnabled(this)
+        val widgetBlurRadius = widgetPage?.blurRadius ?: AppPrefs.widgetPanelBlurRadius(this)
         val requestedRadius = when {
-            widgetSurface && AppPrefs.widgetPanelBlurEnabled(this) ->
-                AppPrefs.widgetPanelBlurRadius(this).coerceIn(0, 80)
+            widgetSurface && widgetBlurEnabled ->
+                widgetBlurRadius.coerceIn(0, 80)
             !widgetSurface && AppPrefs.popupBlurEnabled(this) ->
                 AppPrefs.popupBlurRadius(this).coerceIn(0, 80)
             else -> 0
         }
         val blurAvailable = windowManager.isCrossWindowBlurEnabled
+        if (requestedRadius > 0 && !blurAvailable) {
+            // The ROM disabled window blur (or cannot composite it): turn the
+            // option off instead of fighting the system and other apps.
+            switchOffUnsupportedBlur(widgetSurface)
+        }
         val blurEnabled = requestedRadius > 0 && blurAvailable
         // Panel-scope blur still needs FLAG_BLUR_BEHIND; the flag alone opts the
         // window into the blur pipeline, the radii decide what actually blurs.
         val scope = if (widgetSurface) {
-            AppPrefs.widgetPanelBlurScope(this)
+            widgetPage?.blurScope ?: AppPrefs.widgetPanelBlurScope(this)
         } else {
             AppPrefs.popupBlurScope(this)
         }
@@ -2553,6 +2592,38 @@ class FloatBallService : Service() {
         // the original drawable, not the internal blur layer.
         window.decorView.background?.let { glass ->
             glass.alpha = if (blurEnabled && panelOnly) 168 else 255
+        }
+    }
+
+    /**
+     * Persistently switches blur off once the device proves it cannot render
+     * it: Android < 12, a ROM with window blur disabled, or no GPU headroom.
+     * Default-on blur otherwise leaves translucent panels behind that never
+     * blur, which is what clashes with the system compositor.
+     */
+    private fun switchOffUnsupportedBlur(widgetSurface: Boolean) {
+        if (widgetSurface) {
+            if (unsupportedWidgetBlurSwitchedOff) return
+            unsupportedWidgetBlurSwitchedOff = true
+        } else {
+            if (unsupportedBlurSwitchedOff) return
+            unsupportedBlurSwitchedOff = true
+        }
+        if (widgetSurface) {
+            if (AppPrefs.widgetPanelBlurEnabled(this)) {
+                AppPrefs.setWidgetPanelBlurEnabled(this, false)
+            }
+            val landscape = usesLandscapeLayout()
+            val pages = AppPrefs.panelPages(this, landscape)
+            if (pages.any { it.blurEnabled }) {
+                AppPrefs.savePanelPages(
+                    this,
+                    landscape,
+                    pages.map { it.copy(blurEnabled = false) }
+                )
+            }
+        } else if (AppPrefs.popupBlurEnabled(this)) {
+            AppPrefs.setPopupBlurEnabled(this, false)
         }
     }
 
