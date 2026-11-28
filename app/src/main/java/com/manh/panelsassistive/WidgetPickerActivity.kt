@@ -799,7 +799,7 @@ class WidgetPickerActivity : Activity() {
             if (seenLabels.add(key)) shortcuts += shortcut
         }
         LauncherShortcut.queryAll(this).forEach { info ->
-            val packageName = info.packageName ?: return@forEach
+            val packageName = info.`package` ?: return@forEach
             if (packageName == this.packageName) return@forEach
             val shortcutId = info.id ?: return@forEach
             val label = (info.shortLabel ?: info.longLabel)?.toString()?.trim().orEmpty()
