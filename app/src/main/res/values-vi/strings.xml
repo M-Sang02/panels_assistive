@@ -148,6 +148,7 @@
     <string name="shortcut_default_name">Lối tắt</string>
     <string name="battery_optimization_shortcut">Tắt tối ưu pin</string>
     <string name="panel_item_launch_failed">Không thể mở mục này.</string>
+    <string name="shortcut_launch_fallback_hint">Không mở được lối tắt. Nếu ứng dụng vừa mở thay thế, khắc phục bằng cách đặt Panels làm trình khởi chạy mặc định hoặc trợ lý, rồi xoá và thêm lại lối tắt này.</string>
     <string name="open_widget_popup">Mở bảng tiện ích</string>
     <string name="popup_launcher_title">Launcher nổi</string>
     <string name="resize_popup_window">Thay đổi kích thước cửa sổ nổi</string>

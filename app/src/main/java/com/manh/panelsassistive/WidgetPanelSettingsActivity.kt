@@ -1099,12 +1099,13 @@ class WidgetPanelSettingsActivity : Activity() {
                 }
             }
         } else {
+            val pad = if (item.type == PanelItemType.SHORTCUT) 2 else 6
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(6), dp(6), dp(6), dp(6))
+                setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
             }
-            val iconDp = (minOf(page.cellWidthDp * spanX, page.rowHeightDp * spanY) - 18f)
+            val iconDp = (minOf(page.cellWidthDp * spanX, page.rowHeightDp * spanY) - pad * 2f)
                 .coerceIn(18f, 320f).toInt()
             val iconSize = dp(iconDp)
             if (item.type == PanelItemType.ACTION) {

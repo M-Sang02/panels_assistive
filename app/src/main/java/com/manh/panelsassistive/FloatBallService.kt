@@ -2118,13 +2118,17 @@ class FloatBallService : Service() {
         tileWidthDp: Int = selectedCellWidth() - 6,
         tileHeightDp: Int = selectedRowHeight() - 6
     ): View {
+        // Shortcut artwork already ships its own card/background, so it gets
+        // to fill the cell like a launcher shortcut; app icons keep their
+        // breathing room.
+        val pad = if (item.type == PanelItemType.SHORTCUT) 2 else 6
         val cell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
         }
         // The icon grows with the slot: a 2x3 slot gets a 2x2 icon, a 1x1 slot a 1x1 icon.
-        val iconDp = (minOf(tileWidthDp, tileHeightDp) - 12).coerceIn(18, 320)
+        val iconDp = (minOf(tileWidthDp, tileHeightDp) - pad * 2).coerceIn(18, 320)
         val iconSize = dp(iconDp)
         if (item.type == PanelItemType.ACTION) {
             cell.addView(ActionGlyphView(this, item.value, GlassUi.ACCENT), LinearLayout.LayoutParams(iconSize, iconSize))
@@ -2194,6 +2198,11 @@ class FloatBallService : Service() {
                     val fallback = packageName?.let { packageManager.getLaunchIntentForPackage(it) }
                         ?: throw IllegalArgumentException("Shortcut host unavailable")
                     startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    Toast.makeText(
+                        this,
+                        R.string.shortcut_launch_fallback_hint,
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
                 return
             }
@@ -2206,7 +2215,15 @@ class FloatBallService : Service() {
             startActivity(intent)
         } catch (error: Exception) {
             Log.e(TAG, "Unable to launch panel item", error)
-            Toast.makeText(this, R.string.panel_item_launch_failed, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                if (item.type == PanelItemType.SHORTCUT) {
+                    R.string.shortcut_launch_fallback_hint
+                } else {
+                    R.string.panel_item_launch_failed
+                },
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 

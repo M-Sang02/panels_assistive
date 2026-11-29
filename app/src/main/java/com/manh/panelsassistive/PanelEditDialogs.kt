@@ -213,14 +213,14 @@ internal object PanelEditDialogs {
         val current = AppPrefs.panelMoveStep(context)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(14))
+            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(10))
             background = panelBackground(context)
         }
         root.addView(dialogHeader(context, "Bước di chuyển") { dialog.dismiss() })
         val presets = listOf(0.5f, 1f, 1.5f)
         val presetRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, context.dp(6), 0, context.dp(4))
+            setPadding(0, context.dp(4), 0, context.dp(2))
         }
         presets.forEachIndexed { index, step ->
             val button = actionButton(
@@ -232,19 +232,19 @@ internal object PanelEditDialogs {
                 onStep(step)
                 dialog.dismiss()
             }
-            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(46), 1f).apply {
-                if (index > 0) marginStart = context.dp(6)
+            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply {
+                if (index > 0) marginStart = context.dp(4)
             })
         }
         root.addView(presetRow)
         val customRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, context.dp(8), 0, 0)
+            setPadding(0, context.dp(6), 0, 0)
         }
         customRow.addView(TextView(context).apply {
             text = "x"
-            textSize = 15f
+            textSize = 14f
             setTextColor(Color.WHITE)
         })
         val input = EditText(context).apply {
@@ -254,15 +254,15 @@ internal object PanelEditDialogs {
             hint = "0.5"
             setHintTextColor(0xFF9FB4C8.toInt())
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 14f
             setText(formatStep(current))
             setSelectAllOnFocus(true)
             background = panelBackground(context, 0x332D4052, 12)
-            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+            setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         }
-        customRow.addView(input, LinearLayout.LayoutParams(0, context.dp(46), 1f).apply {
-            marginStart = context.dp(8)
-            marginEnd = context.dp(8)
+        customRow.addView(input, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply {
+            marginStart = context.dp(6)
+            marginEnd = context.dp(6)
         })
         fun applyCustom() {
             val parsed = input.text.toString().trim().replace(',', '.').toFloatOrNull()
@@ -275,13 +275,22 @@ internal object PanelEditDialogs {
             dialog.dismiss()
         }
         customRow.addView(actionButton(context, "OK", emphasized = true) { applyCustom() },
-            LinearLayout.LayoutParams(context.dp(62), context.dp(46)))
+            LinearLayout.LayoutParams(context.dp(54), context.dp(40)))
         root.addView(customRow)
         dialog.setContentView(root)
         dialog.setCancelable(true)
         configureDialog(dialog, context, focusable = true)
         dialog.show()
-        dialog.window?.setLayout(context.dp(268), ViewGroup.LayoutParams.WRAP_CONTENT)
+        val window = dialog.window ?: return
+        window.setLayout(context.dp(228), ViewGroup.LayoutParams.WRAP_CONTENT)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.decorView.post {
+            val attributes = window.attributes
+            attributes.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            // Compact sheet raised clear of the move pad underneath.
+            attributes.y = -(context.resources.displayMetrics.heightPixels * 0.2f).toInt()
+            window.attributes = attributes
+        }
     }
 
     private fun formatStep(step: Float): String {

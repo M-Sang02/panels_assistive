@@ -800,11 +800,15 @@ class WidgetPickerActivity : Activity() {
      * reading can never see; the shortcuts.xml pass still covers the rest.
      */
     private fun collectAppShortcuts(): List<AppShortcut> {
-        val shortcuts = mutableListOf<AppShortcut>()
-        val seenLabels = mutableSetOf<String>()
+        val shortcuts = LinkedHashMap<String, AppShortcut>()
         fun add(shortcut: AppShortcut) {
             val key = shortcut.packageName.lowercase() + "/" + shortcut.label.lowercase()
-            if (seenLabels.add(key)) shortcuts += shortcut
+            val existing = shortcuts[key]
+            // The XML pass knows each shortcut's own icon, so it may replace a
+            // hosted entry whose artwork the ROM refused to hand out.
+            if (existing == null || (existing.icon == null && shortcut.icon != null)) {
+                shortcuts[key] = shortcut
+            }
         }
         fun addHosted(info: ShortcutInfo) {
             val packageName = info.`package` ?: return
@@ -881,7 +885,9 @@ class WidgetPickerActivity : Activity() {
                 }
             }
         }
-        return shortcuts.sortedWith(compareBy({ it.appLabel.lowercase() }, { it.label.lowercase() }))
+        return shortcuts.values.sortedWith(
+            compareBy({ it.appLabel.lowercase() }, { it.label.lowercase() })
+        )
     }
 
     private fun appLabelOf(packageName: String): String = try {
@@ -921,12 +927,27 @@ class WidgetPickerActivity : Activity() {
                     val launchIntent = intent
                     if (enabled && launchIntent != null) {
                         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        result += AppShortcut(
-                            launchIntent,
-                            label ?: shortcutId?.takeIf { it.isNotBlank() } ?: appLabel,
-                            appLabel,
-                            packageName
-                        )
+                        val name = label ?: shortcutId?.takeIf { it.isNotBlank() } ?: appLabel
+                        val hostedId = shortcutId?.takeIf { it.isNotBlank() }
+                        if (hostedId != null) {
+                            // Saving the id keeps the shortcut's own icon and
+                            // intent reachable when it is launched later.
+                            val uri = LauncherShortcut.encode(
+                                packageName,
+                                hostedId,
+                                launchIntent.toUri(0)
+                            )
+                            result += AppShortcut(
+                                intent = null,
+                                label = name,
+                                appLabel = appLabel,
+                                packageName = packageName,
+                                shortcutUri = uri,
+                                icon = LauncherShortcut.shortcutIcon(this, uri)
+                            )
+                        } else {
+                            result += AppShortcut(launchIntent, name, appLabel, packageName)
+                        }
                     }
                 }
             }

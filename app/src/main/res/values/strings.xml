@@ -148,6 +148,7 @@
     <string name="shortcut_default_name">Shortcut</string>
     <string name="battery_optimization_shortcut">Disable battery optimization</string>
     <string name="panel_item_launch_failed">Could not open this panel item.</string>
+    <string name="shortcut_launch_fallback_hint">The shortcut did not open. If its app opened instead, fix it by making Panels the default launcher or assistant, then remove and re-add this shortcut.</string>
     <string name="open_widget_popup">Open widget popup</string>
     <string name="popup_launcher_title">Popup launcher</string>
     <string name="resize_popup_window">Resize popup</string>

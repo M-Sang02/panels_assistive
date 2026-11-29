@@ -10,7 +10,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -47,9 +49,11 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.res.ResourcesCompat
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.ceil
@@ -2951,6 +2955,11 @@ object ActionDispatcher {
                 val fallback = context.packageManager.getLaunchIntentForPackage(packageName)
                     ?: throw IllegalArgumentException("Shortcut host unavailable")
                 context.startActivity(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Toast.makeText(
+                    context,
+                    R.string.shortcut_launch_fallback_hint,
+                    Toast.LENGTH_LONG
+                ).show()
                 return
             }
             context.startActivity(
@@ -2958,7 +2967,11 @@ object ActionDispatcher {
             )
         } catch (error: Exception) {
             Log.e("PanelsAssistive", "Unable to open the selected shortcut", error)
-            Toast.makeText(context, R.string.panel_item_launch_failed, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                context,
+                R.string.shortcut_launch_fallback_hint,
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -3110,6 +3123,8 @@ object ActionDispatcher {
  */
 object LauncherShortcut {
     private const val PREFIX = "panels-launcher-shortcut://"
+    private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
+    private const val SHORTCUTS_META_DATA = "android.app.shortcuts"
 
     fun isLauncherShortcut(value: String?): Boolean = value?.startsWith(PREFIX) == true
 
@@ -3160,8 +3175,18 @@ object LauncherShortcut {
                 true
             }.getOrDefault(false)
             if (started) return true
-            // ROMs that throw from startShortcut (shortcuts with private extras,
-            // e.g. VSTools' PI config) usually still honour the pending intent.
+            // Shortcuts carrying private extras (VSTools' PI config…) make some
+            // ROMs throw from the id-based call but honour the info-based one.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val info = findInfo(context, packageName, shortcutId)
+                if (info != null) {
+                    val delivered = runCatching {
+                        service.startShortcut(info, null, null)
+                        true
+                    }.getOrDefault(false)
+                    if (delivered) return true
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val delivered = runCatching {
                     val pending = service.getShortcutIntent(packageName, shortcutId, null, user)
@@ -3228,8 +3253,10 @@ object LauncherShortcut {
 
     /**
      * The shortcut's own artwork with the app icon shrunk into the bottom
-     * right corner. The badge follows the active icon pack like every other
-     * app icon in the app; without artwork the plain app icon is returned.
+     * right corner. Artwork comes from LauncherApps while Panels holds the
+     * launcher/assistant role and otherwise from the host app's shortcuts
+     * XML, so shortcut tiles never degrade to the plain app icon. The badge
+     * follows the active icon pack like every other app icon in the app.
      */
     @Synchronized
     fun shortcutIcon(context: Context, value: String, sizePx: Int = 128): Drawable? {
@@ -3242,15 +3269,7 @@ object LauncherShortcut {
             val key = "shortcut|$packageName|$shortcutId|$size|" +
                 AppPrefs.iconPackPackage(context) + "|" + AppPrefs.iconPackEnabled(context)
             bitmapCache[key]?.let { return BitmapDrawable(context.resources, it) }
-            val info = findInfo(context, packageName, shortcutId)
-            val artwork = info?.let {
-                runCatching {
-                    launcherApps(context)?.getShortcutIconDrawable(
-                        it,
-                        context.resources.displayMetrics.densityDpi
-                    )
-                }.getOrNull()
-            }
+            val artwork = shortcutArtwork(context, packageName, shortcutId)
             if (artwork == null || appIcon == null) return artwork ?: appIcon
             val badged = badged(context, artwork, appIcon, packageName, size)
             bitmapCache[key] = badged
@@ -3262,6 +3281,83 @@ object LauncherShortcut {
         }.getOrNull()
     }
 
+    private fun shortcutArtwork(context: Context, packageName: String, shortcutId: String): Drawable? =
+        hostedArtwork(context, packageName, shortcutId)
+            ?: xmlArtwork(context, packageName, shortcutId)
+
+    private fun hostedArtwork(context: Context, packageName: String, shortcutId: String): Drawable? {
+        var info = findInfo(context, packageName, shortcutId)
+        if (info == null && hasAccess(context)) {
+            // A cache filled before the launcher role was granted would keep
+            // falling back to the app icon, so ask the system again once.
+            infoCache.remove(packageName)
+            info = findInfo(context, packageName, shortcutId)
+        }
+        val shortcut = info ?: return null
+        return runCatching {
+            launcherApps(context)?.getShortcutIconDrawable(
+                shortcut,
+                context.resources.displayMetrics.densityDpi
+            )
+        }.getOrNull()
+    }
+
+    /** android:icon of the matching <shortcut> in the host app's XML. */
+    private fun xmlArtwork(context: Context, packageName: String, shortcutId: String): Drawable? {
+        val manager = context.packageManager
+        val info = runCatching {
+            manager.getPackageInfo(
+                packageName,
+                PackageManager.GET_ACTIVITIES or PackageManager.GET_META_DATA
+            )
+        }.getOrNull() ?: return null
+        val appInfo = info.applicationInfo ?: return null
+        val resources = runCatching {
+            manager.getResourcesForApplication(appInfo)
+        }.getOrNull() ?: return null
+        val resourceIds = LinkedHashSet<Int>()
+        appInfo.metaData?.getInt(SHORTCUTS_META_DATA)?.takeIf { it != 0 }?.let { resourceIds += it }
+        info.activities?.forEach { activity ->
+            activity.metaData?.getInt(SHORTCUTS_META_DATA)?.takeIf { it != 0 }
+                ?.let { resourceIds += it }
+        }
+        resourceIds.forEach { resourceId ->
+            xmlShortcutIcon(resources, resourceId, shortcutId)?.let { return it }
+        }
+        return null
+    }
+
+    private fun xmlShortcutIcon(
+        resources: Resources,
+        resourceId: Int,
+        shortcutId: String
+    ): Drawable? {
+        val parser = runCatching { resources.getXml(resourceId) }.getOrNull() ?: return null
+        try {
+            var currentId: String? = null
+            var iconId = 0
+            while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                when (parser.eventType) {
+                    XmlPullParser.START_TAG -> if (parser.name == "shortcut") {
+                        currentId = parser.getAttributeValue(ANDROID_NS, "shortcutId")
+                        iconId = parser.getAttributeResourceValue(ANDROID_NS, "icon", 0)
+                    }
+                    XmlPullParser.END_TAG -> if (parser.name == "shortcut") {
+                        if (currentId == shortcutId && iconId != 0) {
+                            return runCatching {
+                                ResourcesCompat.getDrawable(resources, iconId, null)
+                            }.getOrNull()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            runCatching { parser.close() }
+        }
+        return null
+    }
+
     private fun badged(
         context: Context,
         artwork: Drawable,
@@ -3271,11 +3367,14 @@ object LauncherShortcut {
     ): Bitmap {
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
-        val inset = (size * 0.04f).toInt()
+        val inset = (size * 0.02f).toInt()
         artwork.setBounds(inset, inset, size - inset, size - inset)
         artwork.draw(canvas)
-        val badge = (size * 0.46f).toInt().coerceAtLeast(12)
-        val center = size - badge / 2f
+        // Badge about a third of the tile, tucked into the bottom-right
+        // corner like the launcher's own shortcut artwork.
+        val badge = (size * 0.36f).toInt().coerceAtLeast(12)
+        val margin = size * 0.01f
+        val center = size - badge / 2f - margin
         canvas.drawCircle(
             center,
             center,
@@ -3290,7 +3389,7 @@ object LauncherShortcut {
             badge
         ) ?: appIcon
         val inner = (badge * 0.84f).toInt()
-        val start = size - badge + (badge - inner) / 2
+        val start = (center - inner / 2f).toInt()
         packed.setBounds(start, start, start + inner, start + inner)
         packed.draw(canvas)
         return out
