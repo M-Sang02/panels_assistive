@@ -11,8 +11,11 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -44,6 +47,7 @@ class GestureSettingsActivity : Activity() {
             "Gán hành động cho chạm bóng nổi và nút trợ lý."
         ))
         root.addView(gestureCard())
+        root.addView(customTapCard())
         root.addView(quickTileCard())
         root.addView(shortcutCard())
         root.addView(assistantCard())
@@ -75,6 +79,129 @@ class GestureSettingsActivity : Activity() {
             AppPrefs.setAction(this@GestureSettingsActivity, gesture, action)
             if (action == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
         })
+    }
+
+    private fun customTapCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Cử chỉ chạm tuỳ chỉnh"))
+        addView(hint(
+            "Thêm cử chỉ theo số lần chạm bóng nổi (từ 4 lần trở lên). Mỗi số lần chạm " +
+                "chỉ tạo được một cử chỉ; bấm X để xoá."
+        ))
+        val gestures = AppPrefs.tapGestures(this@GestureSettingsActivity)
+        if (gestures.isEmpty()) {
+            addView(label("Chưa có cử chỉ tuỳ chỉnh.", 13, GlassUi.TEXT_MUTED).apply {
+                setPadding(0, dp(6), 0, dp(6))
+            })
+        }
+        gestures.forEach { gesture ->
+            addView(LinearLayout(this@GestureSettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8), 0, 0)
+                addView(
+                    label("Chạm ${gesture.count} lần", 14, GlassUi.TEXT_PRIMARY, true),
+                    LinearLayout.LayoutParams(dp(104), LinearLayout.LayoutParams.WRAP_CONTENT)
+                )
+                addView(
+                    actionSpinner(
+                        gesture.action,
+                        pickerTarget = WidgetPickerActivity.ACTION_PICKER_TAP_PREFIX + gesture.count
+                    ) { action ->
+                        AppPrefs.setTapGesture(this@GestureSettingsActivity, gesture.count, action)
+                        if (action == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                addView(
+                    deleteTapButton(gesture.count),
+                    LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(6) }
+                )
+            })
+        }
+        addView(GlassUi.actionButton(
+            this@GestureSettingsActivity,
+            "Thêm cử chỉ",
+            prominent = true
+        ) { addTapGesture() })
+    }
+
+    private fun deleteTapButton(count: Int): View = FrameLayout(this).apply {
+        contentDescription = "Xoá cử chỉ chạm $count lần"
+        isClickable = true
+        isFocusable = true
+        addView(
+            LucideGlyphView(this@GestureSettingsActivity, "x", GlassUi.ACCENT),
+            FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+        )
+        setOnClickListener {
+            AppPrefs.removeTapGesture(this@GestureSettingsActivity, count)
+            render()
+        }
+    }
+
+    private fun addTapGesture() {
+        val existing = AppPrefs.tapGestures(this).map { it.count }.toSet()
+        val sheet = GlassDialogs.sheet(
+            this,
+            "Cử chỉ chạm tuỳ chỉnh",
+            "Nhập số lần chạm (từ 4 đến 9) rồi xác nhận để chọn thao tác."
+        )
+        val countField = EditText(this).apply {
+            background = GlassUi.fieldBackground(this@GestureSettingsActivity, 14)
+            hint = "Số lần chạm"
+            setHintTextColor(GlassUi.TEXT_MUTED)
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            textSize = 16f
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            setSingleLine()
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        sheet.content.addView(countField, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+        sheet.content.addView(TextView(this).apply {
+            text = "Xác nhận"
+            textSize = 15f
+            setTextColor(GlassUi.ACCENT)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(14), 0, dp(8))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                val count = countField.text.toString().toIntOrNull()
+                when {
+                    count == null || count !in 4..9 -> Toast.makeText(
+                        this@GestureSettingsActivity,
+                        "Nhập số lần chạm từ 4 đến 9",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    count in existing -> Toast.makeText(
+                        this@GestureSettingsActivity,
+                        "Cử chỉ này đã tồn tại",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    else -> {
+                        sheet.dismiss()
+                        pickTapGestureAction(count)
+                    }
+                }
+            }
+        })
+        sheet.show()
+    }
+
+    private fun pickTapGestureAction(count: Int) {
+        showActionPicker(
+            ActionDispatcher.NONE,
+            includeAssistant = true,
+            pickerTarget = WidgetPickerActivity.ACTION_PICKER_TAP_PREFIX + count
+        ) { choice ->
+            AppPrefs.setTapGesture(this, count, choice.id)
+            if (choice.id == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
+            render()
+        }
     }
 
     private fun quickTileCard(): LinearLayout = GlassUi.glassCard(this).apply {
@@ -271,6 +398,7 @@ class GestureSettingsActivity : Activity() {
             setTextColor(GlassUi.TEXT_PRIMARY)
             setPadding(dp(10), 0, 0, 0)
         }
+        var currentSelection = selectedAction
         lateinit var button: LinearLayout
         button = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -282,101 +410,112 @@ class GestureSettingsActivity : Activity() {
             addView(ActionGlyphView(this@GestureSettingsActivity, selectedIcon, GlassUi.ACCENT), LinearLayout.LayoutParams(dp(24), dp(24)))
             addView(selectedLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             setOnClickListener {
-                var currentId = selectedType
-                fun commit(choice: ActionChoice) {
-                    when {
-                        choice.id == ActionDispatcher.OPEN_SELECTED_APP ||
-                            choice.id == ActionDispatcher.OPEN_SELECTED_SHORTCUT -> {
-                            val target = pickerTarget ?: return
-                            startActivity(
-                                Intent(this@GestureSettingsActivity, WidgetPickerActivity::class.java)
-                                    .putExtra(
-                                        WidgetPickerActivity.EXTRA_ITEM_TYPE,
-                                        if (choice.id == ActionDispatcher.OPEN_SELECTED_APP) {
-                                            PanelItemType.APP
-                                        } else {
-                                            PanelItemType.SHORTCUT
-                                        }
-                                    )
-                                    .putExtra(WidgetPickerActivity.EXTRA_ACTION_PICKER_TARGET, target)
-                            )
-                        }
-                        choice.requiresAccessibility &&
-                            !AccessibilityActionService.isEnabled(this@GestureSettingsActivity) -> {
-                            AlertDialog.Builder(this@GestureSettingsActivity)
-                                .setTitle(R.string.accessibility_required_title)
-                                .setMessage(R.string.accessibility_required_message)
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setPositiveButton(R.string.open_accessibility_settings) { _, _ ->
-                                    ActionDispatcher.openAccessibilitySettings(this@GestureSettingsActivity)
-                                }
-                                .show()
-                        }
-                        else -> {
-                            currentId = choice.id
-                            onSelected(choice.id)
-                            button.removeViewAt(0)
-                            button.addView(
-                                ActionGlyphView(this@GestureSettingsActivity, choice.id, GlassUi.ACCENT),
-                                0,
-                                LinearLayout.LayoutParams(dp(24), dp(24))
-                            )
-                            selectedLabel.text = choice.label
-                        }
-                    }
-                }
-                val items = actions.map { choice ->
-                    GlassDialogs.Item(
-                        id = choice.id,
-                        label = choice.label,
-                        actionId = choice.id.takeIf { it != ActionDispatcher.NONE },
-                        glyph = if (choice.id == ActionDispatcher.NONE) "ban" else null,
-                        selected = choice.id == currentId ||
-                            (choice.id == ActionDispatcher.NAV_GROUP && currentId in ActionDispatcher.NAV_IDS) ||
-                            (choice.id == ActionDispatcher.HIDE_FLOAT_BALL &&
-                                currentId.startsWith("${ActionDispatcher.HIDE_FLOAT_BALL}:"))
+                showActionPicker(currentSelection, includeAssistant, pickerTarget) { choice ->
+                    currentSelection = choice.id
+                    onSelected(choice.id)
+                    button.removeViewAt(0)
+                    button.addView(
+                        ActionGlyphView(this@GestureSettingsActivity, choice.id, GlassUi.ACCENT),
+                        0,
+                        LinearLayout.LayoutParams(dp(24), dp(24))
                     )
-                }
-                GlassDialogs.show(
-                    this@GestureSettingsActivity,
-                    getString(R.string.select_action),
-                    items,
-                    "Gán hành động cho thao tác này"
-                ) { picked ->
-                    val choice = actions.firstOrNull { it.id == picked.id } ?: return@show
-                    if (choice.id == ActionDispatcher.HIDE_FLOAT_BALL) {
-                        ActionDispatcher.pickHideBallDuration(this@GestureSettingsActivity) { minutes ->
-                            commit(
-                                ActionChoice(
-                                    ActionDispatcher.hideBallId(minutes),
-                                    ActionDispatcher.hideBallLabel(this@GestureSettingsActivity, minutes)
-                                )
-                            )
-                        }
-                    } else if (choice.id == ActionDispatcher.NAV_GROUP) {
-                        val navs = ActionDispatcher.navChoices(this@GestureSettingsActivity)
-                        GlassDialogs.show(
-                            this@GestureSettingsActivity,
-                            choice.label,
-                            navs.map {
-                                GlassDialogs.Item(
-                                    id = it.id,
-                                    label = it.label,
-                                    actionId = it.id,
-                                    selected = it.id == currentId
-                                )
-                            },
-                            "Chọn một nút điều hướng"
-                        ) { navPicked ->
-                            navs.firstOrNull { it.id == navPicked.id }?.let { commit(it) }
-                        }
-                    } else {
-                        commit(choice)
-                    }
+                    selectedLabel.text = choice.label
                 }
             }
         }
         return button
+    }
+
+    /** Shared picker used by every action row, including custom tap gestures. */
+    private fun showActionPicker(
+        selectedAction: String,
+        includeAssistant: Boolean,
+        pickerTarget: String?,
+        onCommit: (ActionChoice) -> Unit
+    ) {
+        val actions = actionChoices(includeAssistant)
+        val currentId = ActionDispatcher.selectedActionType(selectedAction)
+        fun commit(choice: ActionChoice) {
+            when {
+                choice.id == ActionDispatcher.OPEN_SELECTED_APP ||
+                    choice.id == ActionDispatcher.OPEN_SELECTED_SHORTCUT -> {
+                    val target = pickerTarget ?: return
+                    startActivity(
+                        Intent(this, WidgetPickerActivity::class.java)
+                            .putExtra(
+                                WidgetPickerActivity.EXTRA_ITEM_TYPE,
+                                if (choice.id == ActionDispatcher.OPEN_SELECTED_APP) {
+                                    PanelItemType.APP
+                                } else {
+                                    PanelItemType.SHORTCUT
+                                }
+                            )
+                            .putExtra(WidgetPickerActivity.EXTRA_ACTION_PICKER_TARGET, target)
+                    )
+                }
+                choice.requiresAccessibility &&
+                    !AccessibilityActionService.isEnabled(this) -> {
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.accessibility_required_title)
+                        .setMessage(R.string.accessibility_required_message)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.open_accessibility_settings) { _, _ ->
+                            ActionDispatcher.openAccessibilitySettings(this)
+                        }
+                        .show()
+                }
+                else -> onCommit(choice)
+            }
+        }
+        val items = actions.map { choice ->
+            GlassDialogs.Item(
+                id = choice.id,
+                label = choice.label,
+                actionId = choice.id.takeIf { it != ActionDispatcher.NONE },
+                glyph = if (choice.id == ActionDispatcher.NONE) "ban" else null,
+                selected = choice.id == currentId ||
+                    (choice.id == ActionDispatcher.NAV_GROUP && currentId in ActionDispatcher.NAV_IDS) ||
+                    (choice.id == ActionDispatcher.HIDE_FLOAT_BALL &&
+                        currentId.startsWith("${ActionDispatcher.HIDE_FLOAT_BALL}:"))
+            )
+        }
+        GlassDialogs.show(
+            this,
+            getString(R.string.select_action),
+            items,
+            "Gán hành động cho thao tác này"
+        ) { picked ->
+            val choice = actions.firstOrNull { it.id == picked.id } ?: return@show
+            if (choice.id == ActionDispatcher.HIDE_FLOAT_BALL) {
+                ActionDispatcher.pickHideBallDuration(this) { minutes ->
+                    commit(
+                        ActionChoice(
+                            ActionDispatcher.hideBallId(minutes),
+                            ActionDispatcher.hideBallLabel(this, minutes)
+                        )
+                    )
+                }
+            } else if (choice.id == ActionDispatcher.NAV_GROUP) {
+                val navs = ActionDispatcher.navChoices(this)
+                GlassDialogs.show(
+                    this,
+                    choice.label,
+                    navs.map {
+                        GlassDialogs.Item(
+                            id = it.id,
+                            label = it.label,
+                            actionId = it.id,
+                            selected = it.id == currentId
+                        )
+                    },
+                    "Chọn một nút điều hướng"
+                ) { navPicked ->
+                    navs.firstOrNull { it.id == navPicked.id }?.let { commit(it) }
+                }
+            } else {
+                commit(choice)
+            }
+        }
     }
 
     private fun actionChoices(includeAssistant: Boolean = true): List<ActionChoice> =

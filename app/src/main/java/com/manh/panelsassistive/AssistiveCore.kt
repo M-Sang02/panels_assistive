@@ -198,6 +198,7 @@ object AppPrefs {
     private const val KEY_FLOAT_BALL_X = "float_ball_x"
     private const val KEY_FLOAT_BALL_Y = "float_ball_y"
     private const val KEY_FLOAT_BALL_SNAP = "float_ball_snap"
+    private const val KEY_TAP_GESTURE_PREFIX = "tap_custom_"
     private const val KEY_PORTRAIT_PANELS = "portrait_panels"
     private const val KEY_LANDSCAPE_PANELS = "landscape_panels"
     private const val KEY_CURRENT_PORTRAIT_PANEL = "current_portrait_panel"
@@ -1009,6 +1010,25 @@ object AppPrefs {
 
     fun setAction(context: Context, gesture: Gesture, action: String) {
         store(context).edit().putString(gesture.preferenceKey, action).apply()
+    }
+
+    /** Custom "chạm N lần" gestures; one pref entry per tap count. */
+    data class TapGesture(val count: Int, val action: String)
+
+    fun tapGestures(context: Context): List<TapGesture> =
+        store(context).all.mapNotNull { (key, value) ->
+            if (!key.startsWith(KEY_TAP_GESTURE_PREFIX)) return@mapNotNull null
+            val count = key.removePrefix(KEY_TAP_GESTURE_PREFIX).toIntOrNull()
+            val action = value as? String
+            if (count == null || action.isNullOrEmpty()) null else TapGesture(count, action)
+        }.sortedBy { it.count }
+
+    fun setTapGesture(context: Context, count: Int, action: String) {
+        store(context).edit().putString(KEY_TAP_GESTURE_PREFIX + count, action).apply()
+    }
+
+    fun removeTapGesture(context: Context, count: Int) {
+        store(context).edit().remove(KEY_TAP_GESTURE_PREFIX + count).apply()
     }
 
     private fun migratePanelEdgePadding(context: Context) {
@@ -2595,42 +2615,22 @@ object ActionDispatcher {
 
     private const val MAX_HIDE_MINUTES = 24 * 60
 
-    fun quickActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> = buildList {
-        add(ActionChoice(FLASHLIGHT, context.getString(R.string.action_flashlight)))
-        add(ActionChoice(BACKGROUND_RECORDING, context.getString(R.string.action_background_recording)))
-        add(ActionChoice(WIDGET_POPUP, context.getString(R.string.action_widget_popup)))
-        add(ActionChoice(AUTO_ROTATION, context.getString(R.string.action_auto_rotation)))
-        add(ActionChoice(CIRCLE_SEARCH, context.getString(R.string.action_circle_search)))
-        add(ActionChoice(NOTIFICATION_PANEL, context.getString(R.string.action_notification_panel), true))
-        add(ActionChoice(NAV_BACK, context.getString(R.string.action_nav_back), true))
-        add(ActionChoice(NAV_HOME, context.getString(R.string.action_nav_home), true))
-        add(ActionChoice(NAV_RECENTS, context.getString(R.string.action_nav_recents), true))
-        if (includeAssistant) {
-            add(ActionChoice(CALL_ASSISTANT, context.getString(R.string.action_call_assistant)))
-            add(ActionChoice(
-                OPEN_ASSISTANT_SETTINGS,
-                context.getString(R.string.action_open_assistant_settings)
-            ))
-        }
-    }
+    private val QUICK_ACTION_IDS = setOf(
+        WIDGET_POPUP, BACKGROUND_RECORDING, FLASHLIGHT, AUTO_ROTATION, CIRCLE_SEARCH,
+        NOTIFICATION_PANEL, NAV_BACK, NAV_HOME, NAV_RECENTS, CALL_ASSISTANT, OPEN_ASSISTANT_SETTINGS
+    )
 
-    /** Every action that can run on its own; used by the pin-a-feature shortcut screen. */
-    fun selectableActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> =
-        quickActions(context, includeAssistant) + listOf(
-            ActionChoice(EXPANSION_PANEL, context.getString(R.string.action_expansion_panel)),
-            ActionChoice(BRIGHTNESS_SLIDER, context.getString(R.string.action_brightness_slider)),
-            ActionChoice(MEDIA_VOLUME, context.getString(R.string.action_media_volume)),
-            ActionChoice(TOGGLE_FLOAT_BALL, context.getString(R.string.action_toggle_float_ball)),
-            ActionChoice(ACCESSIBILITY_SETTINGS, context.getString(R.string.action_accessibility_settings)),
-            ActionChoice(OPEN_APP, context.getString(R.string.action_open_settings))
-        )
+    private val SELECTABLE_ACTION_IDS = QUICK_ACTION_IDS + setOf(
+        EXPANSION_PANEL, MEDIA_VOLUME, BRIGHTNESS_SLIDER, ACCESSIBILITY_SETTINGS,
+        TOGGLE_FLOAT_BALL, OPEN_APP
+    )
 
-    /**
-     * Ordered list shown by every action picker. The three navigation buttons
-     * share one entry ([NAV_GROUP]) and the temporary hide shares [HIDE_FLOAT_BALL];
-     * picking either opens its own chooser.
-     */
-    fun pickerActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> = buildList {
+    /** Single source of truth for the order shown by every action picker. */
+    private fun orderedActions(
+        context: Context,
+        includeAssistant: Boolean,
+        expandedNav: Boolean
+    ): List<ActionChoice> = buildList {
         add(ActionChoice(NONE, context.getString(R.string.action_none)))
         add(ActionChoice(HIDE_FLOAT_BALL, context.getString(R.string.action_hide_float_ball)))
         add(ActionChoice(WIDGET_POPUP, context.getString(R.string.action_widget_popup)))
@@ -2640,22 +2640,40 @@ object ActionDispatcher {
         add(ActionChoice(BACKGROUND_RECORDING, context.getString(R.string.action_background_recording)))
         add(ActionChoice(FLASHLIGHT, context.getString(R.string.action_flashlight)))
         add(ActionChoice(AUTO_ROTATION, context.getString(R.string.action_auto_rotation)))
+        add(ActionChoice(CIRCLE_SEARCH, context.getString(R.string.action_circle_search)))
         add(ActionChoice(OPEN_SELECTED_APP, context.getString(R.string.action_open_selected_app)))
         add(ActionChoice(OPEN_SELECTED_SHORTCUT, context.getString(R.string.action_open_selected_shortcut)))
         if (includeAssistant) {
-            add(ActionChoice(
-                OPEN_ASSISTANT_SETTINGS,
-                context.getString(R.string.action_open_assistant_settings)
-            ))
+            add(ActionChoice(OPEN_ASSISTANT_SETTINGS, context.getString(R.string.action_open_assistant_settings)))
             add(ActionChoice(CALL_ASSISTANT, context.getString(R.string.action_call_assistant)))
         }
-        add(ActionChoice(NAV_GROUP, context.getString(R.string.action_nav_group)))
+        if (expandedNav) {
+            addAll(navChoices(context))
+        } else {
+            add(ActionChoice(NAV_GROUP, context.getString(R.string.action_nav_group)))
+        }
         add(ActionChoice(NOTIFICATION_PANEL, context.getString(R.string.action_notification_panel), true))
         add(ActionChoice(ACCESSIBILITY_SETTINGS, context.getString(R.string.action_accessibility_settings)))
         add(ActionChoice(TOGGLE_FLOAT_BALL, context.getString(R.string.action_toggle_float_ball)))
         add(ActionChoice(OPEN_APP, context.getString(R.string.action_open_settings)))
-        add(ActionChoice(CIRCLE_SEARCH, context.getString(R.string.action_circle_search)))
     }
+
+    fun quickActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> =
+        orderedActions(context, includeAssistant, expandedNav = true)
+            .filter { it.id in QUICK_ACTION_IDS }
+
+    /** Every action that can run on its own; used by the pin-a-feature shortcut screen. */
+    fun selectableActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> =
+        orderedActions(context, includeAssistant, expandedNav = true)
+            .filter { it.id in SELECTABLE_ACTION_IDS }
+
+    /**
+     * Ordered list shown by every action picker. The three navigation buttons
+     * share one entry ([NAV_GROUP]) and the temporary hide shares [HIDE_FLOAT_BALL];
+     * picking either opens its own chooser.
+     */
+    fun pickerActions(context: Context, includeAssistant: Boolean = true): List<ActionChoice> =
+        orderedActions(context, includeAssistant, expandedNav = false)
 
     fun navChoices(context: Context): List<ActionChoice> = listOf(
         ActionChoice(NAV_BACK, context.getString(R.string.action_nav_back), true),

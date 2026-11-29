@@ -313,6 +313,11 @@
     <string name="panel_area_invalid">Enter 1–30 columns, 1–30 rows and 0–100 dp padding.</string>
     <string name="resize_panel_item">Resize item</string>
     <string name="move_panel_item">Move item</string>
+    <string name="panel_edit_off">Panel editing off</string>
+    <string name="panel_edit_all">Edit mode: move, resize and delete</string>
+    <string name="panel_edit_move">Move-only mode</string>
+    <string name="panel_edit_resize">Resize-only mode</string>
+    <string name="panel_edit_delete">Delete-only mode</string>
     <string name="drag_to_reorder">Drag to move this item in the preview.</string>
     <string name="quick_settings_section">QUICK SETTINGS</string>
     <string name="quick_settings_description">Add one or both tiles to your notification shade. Panels Assistive toggles Float Ball; Accessibility only opens Android Accessibility settings.</string>

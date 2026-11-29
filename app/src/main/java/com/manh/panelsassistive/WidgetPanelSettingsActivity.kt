@@ -5,11 +5,8 @@ import android.app.AlertDialog
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -28,7 +25,6 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -49,7 +45,11 @@ class WidgetPanelSettingsActivity : Activity() {
     private lateinit var previewCenterSurface: FrameLayout
     private lateinit var previewScroll: HorizontalScrollView
     private var selectingPanel = false
-    private var editingPreview = false
+    private enum class EditMode { NONE, ALL, MOVE, RESIZE, DELETE }
+    private var editMode = EditMode.NONE
+    private val editingPreview: Boolean
+        get() = editMode != EditMode.NONE
+    private var refreshEditorButtons: (() -> Unit)? = null
     private var previewHostListening = false
     private val popupChips = mutableListOf<Pair<Int, View>>()
     private val panelRefreshHandler = Handler(Looper.getMainLooper())
@@ -178,44 +178,61 @@ class WidgetPanelSettingsActivity : Activity() {
         content.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            addView(ImageButton(this@WidgetPanelSettingsActivity).apply {
-                setImageResource(android.R.drawable.ic_menu_view)
-                setColorFilter(this@WidgetPanelSettingsActivity.foreground)
-                contentDescription = getString(R.string.preview_panel_outside_app)
-                background = GlassUi.fieldBackground(this@WidgetPanelSettingsActivity, 14)
-                setOnClickListener { previewPopup() }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                marginEnd = dp(6)
-            })
-            addView(ImageButton(this@WidgetPanelSettingsActivity).apply {
-                setImageResource(android.R.drawable.ic_input_add)
-                setColorFilter(this@WidgetPanelSettingsActivity.foreground)
-                contentDescription = getString(R.string.add_panel_item)
-                background = GlassUi.fieldBackground(this@WidgetPanelSettingsActivity, 14)
-                setOnClickListener { showAddItemDialog(nextAvailablePosition()) }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                setMargins(dp(6), 0, dp(6), 0)
-            })
-            addView(ImageButton(this@WidgetPanelSettingsActivity).apply {
-                setImageResource(android.R.drawable.ic_menu_edit)
-                setColorFilter(this@WidgetPanelSettingsActivity.foreground)
-                contentDescription = getString(
+            lateinit var previewButton: FrameLayout
+            lateinit var addButton: FrameLayout
+            lateinit var editButton: FrameLayout
+            fun refreshButtons() {
+                previewButton.background = GlassUi.tabSurface(
+                    this@WidgetPanelSettingsActivity,
+                    editMode == EditMode.MOVE
+                )
+                addButton.background = GlassUi.tabSurface(
+                    this@WidgetPanelSettingsActivity,
+                    editMode == EditMode.RESIZE
+                )
+                editButton.background = GlassUi.tabSurface(
+                    this@WidgetPanelSettingsActivity,
+                    editMode == EditMode.ALL || editMode == EditMode.DELETE
+                )
+                editButton.contentDescription = getString(
                     if (editingPreview) R.string.finish_editing_panel else R.string.edit_panel_items
                 )
-                isSelected = editingPreview
-                background = GlassUi.tabSurface(this@WidgetPanelSettingsActivity, editingPreview)
-                setOnClickListener {
-                    editingPreview = !editingPreview
-                    contentDescription = getString(
-                        if (editingPreview) R.string.finish_editing_panel else R.string.edit_panel_items
-                    )
-                    isSelected = editingPreview
-                    background = GlassUi.tabSurface(this@WidgetPanelSettingsActivity, editingPreview)
-                    renderPreview()
-                }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+            }
+            refreshEditorButtons = { refreshButtons() }
+            previewButton = editorButton("eye", R.string.preview_panel_outside_app) {
+                previewPopup()
+            }
+            previewButton.setOnLongClickListener {
+                toggleEditMode(EditMode.MOVE)
+                true
+            }
+            addButton = editorButton("plus", R.string.add_panel_item) {
+                showAddItemDialog(nextAvailablePosition())
+            }
+            addButton.setOnLongClickListener {
+                toggleEditMode(EditMode.RESIZE)
+                true
+            }
+            editButton = editorButton(
+                "pencil",
+                if (editingPreview) R.string.finish_editing_panel else R.string.edit_panel_items
+            ) {
+                toggleEditMode(EditMode.ALL)
+            }
+            editButton.setOnLongClickListener {
+                toggleEditMode(EditMode.DELETE)
+                true
+            }
+            addView(previewButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginEnd = dp(6)
+            })
+            addView(addButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                setMargins(dp(6), 0, dp(6), 0)
+            })
+            addView(editButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                 marginStart = dp(6)
             })
+            refreshButtons()
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             dp(52)
@@ -227,6 +244,35 @@ class WidgetPanelSettingsActivity : Activity() {
         setContentView(glassPage(scroll))
         renderPanelPicker()
         renderPreview()
+    }
+
+    private fun editorButton(icon: String, description: Int, onClick: () -> Unit): FrameLayout =
+        FrameLayout(this).apply {
+            contentDescription = getString(description)
+            isClickable = true
+            isFocusable = true
+            addView(
+                LucideGlyphView(this@WidgetPanelSettingsActivity, icon, GlassUi.ACCENT),
+                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun toggleEditMode(mode: EditMode) {
+        editMode = if (editMode == mode) EditMode.NONE else mode
+        refreshEditorButtons?.invoke()
+        renderPreview()
+        Toast.makeText(
+            this,
+            when (editMode) {
+                EditMode.NONE -> getString(R.string.panel_edit_off)
+                EditMode.ALL -> getString(R.string.panel_edit_all)
+                EditMode.MOVE -> getString(R.string.panel_edit_move)
+                EditMode.RESIZE -> getString(R.string.panel_edit_resize)
+                EditMode.DELETE -> getString(R.string.panel_edit_delete)
+            },
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun glassPage(content: View): View = FrameLayout(this).apply {
@@ -1013,7 +1059,7 @@ class WidgetPanelSettingsActivity : Activity() {
             val iconSize = dp(iconDp)
             if (item.type == PanelItemType.ACTION) {
                 cell.addView(
-                    ActionGlyphView(this, item.value, Color.rgb(125, 188, 255)),
+                    ActionGlyphView(this, item.value, GlassUi.ACCENT),
                     LinearLayout.LayoutParams(iconSize, iconSize)
                 )
             } else {
@@ -1054,28 +1100,33 @@ class WidgetPanelSettingsActivity : Activity() {
             ))
         }
         val showControls = Runnable {
-            if (!editingPreview) return@Runnable
-            if (tile.findViewWithTag<View>("remove") == null) {
-                tile.addView(iconAction(false, R.string.remove_panel_item) {
+            if (editMode == EditMode.NONE) return@Runnable
+            if (tile.findViewWithTag<View>("remove") != null) return@Runnable
+            if (editMode == EditMode.ALL || editMode == EditMode.DELETE) {
+                tile.addView(iconAction("x", R.string.remove_panel_item) {
                     removeItem(item)
                 }.apply { tag = "remove" }, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END))
-                tile.addView(iconAction(true, R.string.resize_panel_item) {
+            }
+            if (editMode == EditMode.ALL || editMode == EditMode.RESIZE) {
+                tile.addView(iconAction("expand", R.string.resize_panel_item) {
                     showPreviewItemSizeDialog(item)
                 }.apply {
                     tag = "resize"
                 }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.END))
-                tile.addView(iconAction(false, R.string.move_panel_item, move = true) {
+            }
+            if (editMode == EditMode.ALL || editMode == EditMode.MOVE) {
+                tile.addView(iconAction("move", R.string.move_panel_item) {
                     PanelEditDialogs.showMove(this, item.label) { dx, dy ->
                         movePreviewItemBy(item, dx, dy)
                     }
                 }.apply {
                     tag = "move"
                 }, FrameLayout.LayoutParams(dp(34), dp(34), Gravity.BOTTOM or Gravity.START))
-                tile.foreground = GradientDrawable().apply {
-                    setColor(Color.TRANSPARENT)
-                    cornerRadius = dp(16).toFloat()
-                    setStroke(dp(2), Color.rgb(125, 188, 255))
-                }
+            }
+            tile.foreground = GradientDrawable().apply {
+                setColor(Color.TRANSPARENT)
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(2), Color.rgb(125, 188, 255))
             }
         }
         if (editingPreview) showControls.run()
@@ -1097,72 +1148,18 @@ class WidgetPanelSettingsActivity : Activity() {
         }
     }
 
-    private fun iconAction(
-        resize: Boolean,
-        description: Int,
-        move: Boolean = false,
-        action: () -> Unit
-    ): View =
+    private fun iconAction(icon: String, description: Int, action: () -> Unit): View =
         FrameLayout(this).apply {
             background = roundedBackground(Color.argb(150, 7, 18, 33), dp(10))
             contentDescription = getString(description)
             isClickable = true
             isFocusable = true
-            addView(ActionGlyphView(
-                this@WidgetPanelSettingsActivity,
-                resize,
-                move,
-                this@WidgetPanelSettingsActivity.foreground
-            ).apply {
-                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
-            })
+            addView(
+                LucideGlyphView(this@WidgetPanelSettingsActivity, icon, GlassUi.ACCENT),
+                FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+            )
             setOnClickListener { action() }
         }
-
-    private class ActionGlyphView(
-        context: Context,
-        private val resize: Boolean,
-        private val move: Boolean,
-        color: Int
-    ) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = color
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val scale = minOf(width, height) / 24f
-            if (scale <= 0f) return
-            canvas.save()
-            canvas.translate((width - scale * 24f) / 2f, (height - scale * 24f) / 2f)
-            canvas.scale(scale, scale)
-            if (move) {
-                canvas.drawLine(12f, 4f, 12f, 20f, paint)
-                canvas.drawLine(4f, 12f, 20f, 12f, paint)
-                canvas.drawLine(12f, 4f, 9f, 7f, paint)
-                canvas.drawLine(12f, 4f, 15f, 7f, paint)
-                canvas.drawLine(12f, 20f, 9f, 17f, paint)
-                canvas.drawLine(12f, 20f, 15f, 17f, paint)
-                canvas.drawLine(4f, 12f, 7f, 9f, paint)
-                canvas.drawLine(4f, 12f, 7f, 15f, paint)
-                canvas.drawLine(20f, 12f, 17f, 9f, paint)
-                canvas.drawLine(20f, 12f, 17f, 15f, paint)
-            } else if (resize) {
-                canvas.drawLine(6f, 18f, 18f, 6f, paint)
-                canvas.drawLine(13f, 6f, 18f, 6f, paint)
-                canvas.drawLine(18f, 6f, 18f, 11f, paint)
-                canvas.drawLine(6f, 18f, 11f, 18f, paint)
-            } else {
-                canvas.drawLine(6f, 6f, 18f, 18f, paint)
-                canvas.drawLine(18f, 6f, 6f, 18f, paint)
-            }
-            canvas.restore()
-        }
-    }
 
     private fun showPreviewItemSizeDialog(item: PanelItem) {
         val page = selectedPage()

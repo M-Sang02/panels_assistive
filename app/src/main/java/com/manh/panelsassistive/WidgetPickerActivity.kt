@@ -995,6 +995,13 @@ class WidgetPickerActivity : Activity() {
             AppPrefs.setQuickTileSecondaryAction(this, action)
             return true
         }
+        if (target.startsWith(ACTION_PICKER_TAP_PREFIX)) {
+            val count = target.removePrefix(ACTION_PICKER_TAP_PREFIX).toIntOrNull()
+            if (count != null) {
+                AppPrefs.setTapGesture(this, count, action)
+                return true
+            }
+        }
         val gesture = Gesture.values().firstOrNull { it.preferenceKey == target }
         if (gesture == null) {
             Log.e(TAG, "Unknown gesture action-picker target: $target")
@@ -1198,6 +1205,8 @@ class WidgetPickerActivity : Activity() {
         const val ACTION_PICKER_ASSISTANT = "assistant"
         const val ACTION_PICKER_QUICK_TILE_PRIMARY = "quick_tile_primary"
         const val ACTION_PICKER_QUICK_TILE_SECONDARY = "quick_tile_secondary"
+        /** Followed by the tap count, e.g. "tap_5" for the custom tap gesture. */
+        const val ACTION_PICKER_TAP_PREFIX = "tap_"
         const val EXTRA_ITEM_TYPE = "com.manh.panelsassistive.extra.PANEL_ITEM_TYPE"
         private const val REQUEST_BIND = 1
         private const val REQUEST_CONFIGURE = 2

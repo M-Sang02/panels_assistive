@@ -313,6 +313,11 @@
     <string name="panel_area_invalid">Nhập 1–30 cột, 1–30 hàng và lề 0–100 dp.</string>
     <string name="resize_panel_item">Đổi kích thước mục</string>
     <string name="move_panel_item">Di chuyển mục</string>
+    <string name="panel_edit_off">Đã tắt chỉnh sửa bảng</string>
+    <string name="panel_edit_all">Chế độ sửa: di chuyển, đổi kích thước và xoá</string>
+    <string name="panel_edit_move">Chế độ chỉ di chuyển</string>
+    <string name="panel_edit_resize">Chế độ chỉ đổi kích thước</string>
+    <string name="panel_edit_delete">Chế độ chỉ xoá</string>
     <string name="drag_to_reorder">Kéo để di chuyển mục trong bản xem trước.</string>
     <string name="quick_settings_section">CÀI ĐẶT NHANH</string>
     <string name="quick_settings_description">Thêm một hoặc cả hai ô vào bảng thông báo. Ô Panels Assistive bật/tắt bóng nổi; ô Trợ năng chỉ mở cài đặt Trợ năng của Android.</string>

@@ -170,30 +170,29 @@ class FloatBallService : Service() {
     private val tapSequenceRunnable = Runnable {
         val taps = tapCount
         tapCount = 0
+        if (taps > 0) dispatchTaps(taps)
+    }
+
+    /** Highest tap count the current sequence waits for before firing. */
+    private fun tapLimit(): Int =
+        maxOf(3, AppPrefs.tapGestures(this).maxOfOrNull { it.count } ?: 0)
+
+    private fun dispatchTaps(taps: Int) {
         if (popupDialog?.isShowing == true) {
             when (taps) {
                 1 -> removePopup()
                 2 -> switchToNextPanel()
                 3 -> showPanelOrderDialog()
             }
-            return@Runnable
+            return
         }
-        val gesture = when (taps) {
-            1 -> Gesture.SINGLE_TAP
-            2 -> Gesture.DOUBLE_TAP
-            3 -> Gesture.TRIPLE_TAP
-            else -> null
-        }
-        gesture?.let { selected ->
-            val defaultAction = when (selected) {
-                Gesture.SINGLE_TAP -> ActionDispatcher.WIDGET_POPUP
-                Gesture.DOUBLE_TAP -> ActionDispatcher.FLASHLIGHT
-                Gesture.LONG_PRESS -> ActionDispatcher.TOGGLE_FLOAT_BALL
-                Gesture.TRIPLE_TAP -> ActionDispatcher.EXPANSION_PANEL
-                Gesture.SWIPE_UP -> ActionDispatcher.WIDGET_POPUP
-            }
-            ActionDispatcher.dispatch(this, AppPrefs.action(this, selected, defaultAction))
-        }
+        val action = when (taps) {
+            1 -> AppPrefs.action(this, Gesture.SINGLE_TAP, ActionDispatcher.WIDGET_POPUP)
+            2 -> AppPrefs.action(this, Gesture.DOUBLE_TAP, ActionDispatcher.FLASHLIGHT)
+            3 -> AppPrefs.action(this, Gesture.TRIPLE_TAP, ActionDispatcher.EXPANSION_PANEL)
+            else -> AppPrefs.tapGestures(this).firstOrNull { it.count == taps }?.action
+        } ?: return
+        ActionDispatcher.dispatch(this, action)
     }
 
     override fun onCreate() {
@@ -728,12 +727,10 @@ class FloatBallService : Service() {
         }
         tapCount++
         handler.removeCallbacks(tapSequenceRunnable)
-        if (tapCount >= 3) {
+        if (tapCount >= tapLimit()) {
+            val taps = tapCount
             tapCount = 0
-            ActionDispatcher.dispatch(
-                this,
-                AppPrefs.action(this, Gesture.TRIPLE_TAP, ActionDispatcher.WIDGET_POPUP)
-            )
+            dispatchTaps(taps)
         } else {
             handler.postDelayed(tapSequenceRunnable, ViewConfiguration.getDoubleTapTimeout().toLong())
         }
@@ -2081,7 +2078,7 @@ class FloatBallService : Service() {
         val iconDp = (minOf(tileWidthDp, tileHeightDp) - 12).coerceIn(18, 320)
         val iconSize = dp(iconDp)
         if (item.type == PanelItemType.ACTION) {
-            cell.addView(ActionGlyphView(this, item.value, Color.rgb(125, 188, 255)), LinearLayout.LayoutParams(iconSize, iconSize))
+            cell.addView(ActionGlyphView(this, item.value, GlassUi.ACCENT), LinearLayout.LayoutParams(iconSize, iconSize))
         } else {
             cell.addView(ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
