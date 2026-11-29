@@ -106,11 +106,15 @@ object AppThemes {
         )
     }
 
-    /** Builds a dark page + panel palette from one freely picked accent colour. */
+    /**
+     * Builds a dark page + panel palette from the freely picked background
+     * colour, falling back to the accent hue when no background was picked.
+     */
     fun custom(context: Context): AppTheme {
         val accent = AppPrefs.themeAccent(context).takeIf { it != 0 } ?: 0xFF7CBEFF.toInt()
+        val seed = AppPrefs.themeBackgroundColor(context).takeIf { it != 0 } ?: accent
         val hsv = FloatArray(3)
-        Color.colorToHSV(accent, hsv)
+        Color.colorToHSV(seed, hsv)
         fun shade(value: Float, saturation: Float): Int =
             Color.HSVToColor(
                 floatArrayOf(
@@ -143,6 +147,16 @@ object AppThemes {
         }
         AppPrefs.setThemeKey(context, theme.key)
         applyPalette(context, theme)
+    }
+
+    /** Free background pick: recolours the page gradient and keeps the accent. */
+    fun applyBackground(context: Context, color: Int) {
+        if (AppPrefs.themeAccent(context) == 0) {
+            AppPrefs.setThemeAccent(context, current(context).accent)
+        }
+        AppPrefs.setThemeBackgroundColor(context, color)
+        AppPrefs.setThemeKey(context, CUSTOM_KEY)
+        applyPalette(context, custom(context))
     }
 
     /** Free accent pick: recolours buttons and highlights without touching the background. */

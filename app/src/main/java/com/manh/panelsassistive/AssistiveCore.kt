@@ -238,6 +238,7 @@ object AppPrefs {
     private const val KEY_QUICK_TILE_SECONDARY = "quick_tile_secondary"
     private const val KEY_THEME = "app_theme"
     private const val KEY_THEME_ACCENT = "app_theme_accent"
+    private const val KEY_THEME_BG = "app_theme_bg"
     private const val KEY_THEME_TEXT = "app_theme_text"
     private const val KEY_THEME_ICON = "app_theme_icon"
     private const val KEY_THEME_SLIDER = "app_theme_slider"
@@ -1573,6 +1574,14 @@ object AppPrefs {
         store(context).edit().putInt(KEY_THEME_ACCENT, color).apply()
     }
 
+    /** 0 means "no custom background picked yet". */
+    fun themeBackgroundColor(context: Context): Int =
+        store(context).getInt(KEY_THEME_BG, 0)
+
+    fun setThemeBackgroundColor(context: Context, color: Int) {
+        store(context).edit().putInt(KEY_THEME_BG, color).apply()
+    }
+
     fun themeTextColor(context: Context): Int = store(context).getInt(KEY_THEME_TEXT, 0)
     fun setThemeTextColor(context: Context, color: Int) {
         store(context).edit().putInt(KEY_THEME_TEXT, color).apply()
@@ -1592,6 +1601,7 @@ object AppPrefs {
     fun resetThemeColors(context: Context) {
         store(context).edit()
             .remove(KEY_THEME_ACCENT)
+            .remove(KEY_THEME_BG)
             .remove(KEY_THEME_TEXT)
             .remove(KEY_THEME_ICON)
             .remove(KEY_THEME_SLIDER)

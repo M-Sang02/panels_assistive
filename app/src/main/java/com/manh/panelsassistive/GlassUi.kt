@@ -402,7 +402,7 @@ object GlassUi {
         }
     }
 
-    /** Compact palette tile with a visible label; opens the shared HSV picker. */
+    /** Circular icon swatch at the end of a colour strip; opens the HSV picker. */
     fun paletteButton(
         context: Context,
         initial: Int,
@@ -410,38 +410,22 @@ object GlassUi {
         onPick: (Int) -> Unit,
         highlighted: Boolean = false
     ): FrameLayout = FrameLayout(context).apply {
-        background = if (highlighted) {
-            GradientDrawable().apply {
-                setColor(withAlpha(ACCENT, 0.18f))
-                cornerRadius = dp(context, 12).toFloat()
-                setStroke(dp(context, 1).coerceAtLeast(1), ACCENT)
-            }
-        } else {
-            fieldBackground(context, 12)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(withAlpha(ICON_COLOR, if (highlighted) 0.24f else 0.13f))
+            setStroke(
+                dp(context, if (highlighted) 2 else 1).coerceAtLeast(1),
+                if (highlighted) ACCENT else Color.argb(90, 255, 255, 255)
+            )
         }
         contentDescription = "Bảng màu tùy chỉnh"
         isClickable = true
         isFocusable = true
         addView(
-            LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(dp(context, 8), 0, dp(context, 9), 0)
-                addView(
-                    LucideGlyphView(context, "palette", if (highlighted) ACCENT else ICON_COLOR),
-                    LinearLayout.LayoutParams(dp(context, 16), dp(context, 16))
-                )
-                addView(TextView(context).apply {
-                    text = "Màu khác"
-                    textSize = 11f
-                    setTextColor(if (highlighted) ACCENT else TEXT_SECONDARY)
-                    includeFontPadding = false
-                    setPadding(dp(context, 5), 0, 0, 0)
-                })
-            },
+            LucideGlyphView(context, "palette", if (highlighted) ACCENT else ICON_COLOR),
             FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+                dp(context, 17),
+                dp(context, 17),
                 Gravity.CENTER
             )
         )
@@ -452,8 +436,8 @@ object GlassUi {
     }
 
     /**
-     * One unified colour strip: scrollable swatches plus a pinned "Màu khác"
-     * tile, so the custom picker is always reachable beyond the presets.
+     * One unified colour strip: scrollable swatches plus a pinned icon
+     * swatch, so the custom picker is always reachable beyond the presets.
      */
     fun paletteRow(
         context: Context,
@@ -486,10 +470,9 @@ object GlassUi {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         addView(
             paletteButton(context, initial, title, onPick, selected !in palette),
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(context, 34)
-            ).apply { marginStart = dp(context, 4) }
+            LinearLayout.LayoutParams(dp(context, 32), dp(context, 32)).apply {
+                marginStart = dp(context, 4)
+            }
         )
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,

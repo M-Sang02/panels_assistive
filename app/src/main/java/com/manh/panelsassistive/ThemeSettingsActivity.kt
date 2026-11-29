@@ -51,13 +51,86 @@ class ThemeSettingsActivity : Activity() {
         AppThemes.ALL.forEach { theme ->
             addView(themeRow(theme, theme.key == current.key))
         }
+        addView(customBackgroundRow(current))
 
         addView(hint("Bảng màu chỉ đổi nền; màu nhấn đã chọn sẽ được giữ nguyên."))
     }
 
+    private fun customBackgroundRow(current: AppTheme): LinearLayout {
+        val picked = AppPrefs.themeBackgroundColor(this)
+        val selected = current.key == AppThemes.CUSTOM_KEY
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GlassUi.glassSurface(this@ThemeSettingsActivity, 16)
+            isClickable = true
+            isFocusable = true
+            addView(customBackgroundPreview(picked, current), LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(LinearLayout(this@ThemeSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                addView(label("Màu khác", 14, GlassUi.TEXT_PRIMARY, true))
+                addView(label(
+                    if (picked != 0) "Nền " + hex(picked) else "Chọn màu nền tùy ý",
+                    11,
+                    GlassUi.TEXT_MUTED
+                ).apply { setPadding(0, dp(2), 0, 0) })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (selected) {
+                addView(LucideGlyphView(this@ThemeSettingsActivity, "check", GlassUi.ACCENT),
+                    LinearLayout.LayoutParams(dp(18), dp(18)))
+            }
+            setOnClickListener {
+                PanelColorPicker.show(
+                    this@ThemeSettingsActivity,
+                    if (picked != 0) picked else current.pageMid,
+                    "Màu nền tùy chỉnh"
+                ) { color -> applyCustomBackground(color) }
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+    }
+
+    private fun customBackgroundPreview(color: Int, theme: AppTheme): FrameLayout =
+        FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(if (color != 0) color else GlassUi.withAlpha(GlassUi.ACCENT, 0.2f))
+                setStroke(dp(1), (theme.accent and 0x00FFFFFF) or 0x72000000)
+            }
+            if (color == 0) {
+                addView(
+                    LucideGlyphView(this@ThemeSettingsActivity, "palette", theme.accent),
+                    FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+                )
+            } else {
+                addView(TextView(this@ThemeSettingsActivity).apply {
+                    text = "Aa"
+                    textSize = 13f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(theme.accent)
+                    gravity = Gravity.CENTER
+                }, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+            }
+        }
+
+    private fun applyCustomBackground(color: Int) {
+        AppThemes.applyBackground(this, color)
+        refreshChrome()
+        render()
+        Toast.makeText(this, "Đã áp dụng màu nền", Toast.LENGTH_SHORT).show()
+    }
+
     private fun accentCard(): LinearLayout = GlassUi.glassCard(this).apply {
         addView(cardHeader("palette", "Màu nhấn"))
-        addView(hint("Màu của nút, lựa chọn và điểm nhấn. Chạm ô vuông cuối dãy để chọn màu tùy ý."))
+        addView(hint("Màu của nút, lựa chọn và điểm nhấn. Chạm biểu tượng bảng màu cuối dãy để chọn màu tùy ý."))
         addView(GlassUi.paletteRow(
             this@ThemeSettingsActivity,
             AppThemes.ACCENT_PALETTE,
