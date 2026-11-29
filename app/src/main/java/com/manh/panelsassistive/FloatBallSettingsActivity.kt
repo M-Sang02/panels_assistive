@@ -3,7 +3,6 @@ package com.manh.panelsassistive
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -467,15 +466,13 @@ class FloatBallSettingsActivity : Activity() {
         }
     }
 
-    private fun isGif(uri: Uri): Boolean =
-        runCatching { contentResolver.getType(uri) }.getOrNull()
-            ?.equals("image/gif", ignoreCase = true) == true ||
-            uri.toString().lowercase().substringBefore('?').endsWith(".gif")
-
     private fun openCrop(mode: AppPrefs.FloatBallIconMode) {
         val uri = if (mode == AppPrefs.FloatBallIconMode.GIF) AppPrefs.floatBallGifUri(this)
         else AppPrefs.floatBallStaticUris(this).firstOrNull()
         if (uri.isNullOrBlank()) return
+        // The crop screen decodes the image in onCreate; keep the task from
+        // being removed if that takes longer than HideFromRecents' delay.
+        HideFromRecents.beginExternalResult()
         startActivityForResult(Intent(this, FloatBallIconCropActivity::class.java).apply {
             putExtra(FloatBallIconCropActivity.EXTRA_MODE, if (mode == AppPrefs.FloatBallIconMode.GIF) "gif" else "static")
             putExtra(FloatBallIconCropActivity.EXTRA_URI, uri)
@@ -491,47 +488,10 @@ class FloatBallSettingsActivity : Activity() {
             return
         }
         if ((requestCode != REQUEST_STATIC && requestCode != REQUEST_GIF) || resultCode != RESULT_OK) return
-        val uris = buildList {
-            data?.data?.let(::add)
-            data?.clipData?.let { clip ->
-                for (index in 0 until clip.itemCount) add(clip.getItemAt(index).uri)
-            }
-        }.distinct()
-        if (uris.isEmpty()) return
-        try {
-            uris.forEach { uri ->
-                // Best effort: gallery URIs keep working for this session anyway.
-                runCatching {
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-            }
-            if (requestCode == REQUEST_GIF) {
-                val gifUri = uris.firstOrNull(::isGif)
-                if (gifUri == null) {
-                    Toast.makeText(this, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
-                    return
-                }
-                AppPrefs.setFloatBallGifUri(this, gifUri.toString())
-                AppPrefs.setFloatBallGifPlayEnabled(this, false)
-                openCrop(AppPrefs.FloatBallIconMode.GIF)
-            } else {
-                val staticUris = uris.filterNot(::isGif)
-                if (staticUris.isEmpty()) {
-                    Toast.makeText(this, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
-                    return
-                }
-                AppPrefs.setFloatBallStaticUris(this, staticUris.map(Uri::toString))
-                AppPrefs.setFloatBallSlideshowEnabled(this, false)
-                openCrop(AppPrefs.FloatBallIconMode.STATIC)
-            }
-            updateFloatBall()
-            render()
-        } catch (error: SecurityException) {
-            Toast.makeText(this, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
-        }
+        val mode = FloatBallIconImport.apply(this, data, requestCode == REQUEST_GIF) ?: return
+        openCrop(mode)
+        updateFloatBall()
+        render()
     }
 
     private fun updateFloatBall() {

@@ -5,4 +5,7 @@
     <files-path
         name="qr"
         path="image_widget/" />
+    <files-path
+        name="float_ball"
+        path="float_ball_icons/" />
 </paths>

@@ -54,6 +54,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.ceil
@@ -3529,14 +3530,15 @@ object ImagePicker {
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                    type = "image/*"
+                    type = mime
                     if (multiple) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                        runCatching {
-                            putExtra(
-                                MediaStore.EXTRA_PICK_IMAGES_MAX,
-                                MediaStore.getPickImagesMaxLimit()
-                            )
+                        // Multiple selection needs EXTRA_PICK_IMAGES_MAX within
+                        // getPickImagesMaxLimit(), or the picker returns CANCELED.
+                        val limit = runCatching {
+                            MediaStore.getPickImagesMaxLimit()
+                        }.getOrDefault(1)
+                        if (limit > 1) {
+                            putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit.coerceAtMost(20))
                         }
                     }
                 })
@@ -3563,6 +3565,138 @@ object ImagePicker {
         }
         HideFromRecents.endExternalResult()
         return false
+    }
+}
+
+/**
+ * Copies picked pictures into app storage. Picker URIs are only readable
+ * while the granting task lives, so a stored URI alone loses the icon once
+ * the settings task is removed from Recents.
+ */
+object FloatBallIconFiles {
+    private const val DIR = "float_ball_icons"
+
+    fun importStatic(context: Context, uris: List<Uri>): List<String> {
+        val dir = directory(context)
+        val stamp = System.currentTimeMillis()
+        val saved = uris.mapIndexedNotNull { index, uri ->
+            copy(context, uri, dir, "static-$stamp-$index")
+        }
+        if (saved.isNotEmpty()) prune(dir, saved, "static-")
+        return saved
+    }
+
+    fun importGif(context: Context, uri: Uri): String? {
+        val dir = directory(context)
+        val saved = copy(context, uri, dir, "gif-" + System.currentTimeMillis())
+        if (saved != null) prune(dir, listOf(saved), "gif-")
+        return saved
+    }
+
+    private fun directory(context: Context): File =
+        File(context.filesDir, DIR).apply { mkdirs() }
+
+    private fun copy(context: Context, uri: Uri, dir: File, name: String): String? =
+        runCatching {
+            val file = File(dir, name)
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { output -> input.copyTo(output) }
+            } ?: return@runCatching null
+            if (file.length() == 0L) {
+                file.delete()
+                null
+            } else {
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    context.packageName + ".files",
+                    file
+                ).toString()
+            }
+        }.getOrNull()
+
+    private fun prune(dir: File, keep: List<String>, prefix: String) {
+        val names = keep.mapNotNull { Uri.parse(it).lastPathSegment }.toSet()
+        dir.listFiles()?.forEach { file ->
+            if (file.name.startsWith(prefix) && file.name !in names) file.delete()
+        }
+    }
+}
+
+/** Applies a float-ball picker result, then reports which mode to crop. */
+object FloatBallIconImport {
+    fun apply(context: Context, data: Intent?, gif: Boolean): AppPrefs.FloatBallIconMode? {
+        try {
+            val uris = buildList {
+                data?.data?.let(::add)
+                data?.clipData?.let { clip ->
+                    for (index in 0 until clip.itemCount) add(clip.getItemAt(index).uri)
+                }
+            }.distinct()
+            if (uris.isEmpty()) return null
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            if (gif) {
+                val uri = uris.firstOrNull { isGif(context, it) }
+                if (uri == null) {
+                    Toast.makeText(context, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
+                    return null
+                }
+                val saved = FloatBallIconFiles.importGif(context, uri)
+                if (saved == null) {
+                    Toast.makeText(context, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
+                    return null
+                }
+                AppPrefs.setFloatBallGifUri(context, saved)
+                AppPrefs.setFloatBallGifPlayEnabled(context, false)
+                return AppPrefs.FloatBallIconMode.GIF
+            }
+            val images = uris.filterNot { isGif(context, it) }
+            if (images.isEmpty()) {
+                Toast.makeText(context, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
+                return null
+            }
+            val saved = FloatBallIconFiles.importStatic(context, images)
+            if (saved.isEmpty()) {
+                Toast.makeText(context, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
+                return null
+            }
+            AppPrefs.setFloatBallStaticUris(context, saved)
+            AppPrefs.setFloatBallSlideshowEnabled(context, false)
+            return AppPrefs.FloatBallIconMode.STATIC
+        } catch (error: Exception) {
+            Log.e("FloatBallIconImport", "Unable to import the picked media", error)
+            Toast.makeText(context, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
+            return null
+        }
+    }
+
+    /** Some galleries omit the MIME type, so the GIF header is checked too. */
+    private fun isGif(context: Context, uri: Uri): Boolean {
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (type?.equals("image/gif", ignoreCase = true) == true) return true
+        if (uri.toString().lowercase().substringBefore('?').endsWith(".gif")) return true
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val head = ByteArray(6)
+                var read = 0
+                while (read < head.size) {
+                    val step = input.read(head, read, head.size - read)
+                    if (step <= 0) break
+                    read += step
+                }
+                read == 6 &&
+                    head[0] == 'G'.code.toByte() && head[1] == 'I'.code.toByte() &&
+                    head[2] == 'F'.code.toByte() && head[3] == '8'.code.toByte() &&
+                    (head[4] == '7'.code.toByte() || head[4] == '9'.code.toByte()) &&
+                    head[5] == 'a'.code.toByte()
+            } ?: false
+        }.getOrDefault(false)
     }
 }
 

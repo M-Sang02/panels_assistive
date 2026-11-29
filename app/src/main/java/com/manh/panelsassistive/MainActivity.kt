@@ -3,7 +3,6 @@ package com.manh.panelsassistive
 import android.app.Activity
 import android.app.role.RoleManager
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -87,6 +86,7 @@ class MainActivity : Activity() {
         val uri = if (mode == AppPrefs.FloatBallIconMode.GIF) AppPrefs.floatBallGifUri(this)
         else AppPrefs.floatBallStaticUris(this).firstOrNull()
         if (uri.isNullOrBlank()) return
+        HideFromRecents.beginExternalResult()
         startActivityForResult(Intent(this, FloatBallIconCropActivity::class.java).apply {
             putExtra(FloatBallIconCropActivity.EXTRA_MODE, if (mode == AppPrefs.FloatBallIconMode.GIF) "gif" else "static")
             putExtra(FloatBallIconCropActivity.EXTRA_URI, uri)
@@ -265,50 +265,13 @@ class MainActivity : Activity() {
         if ((requestCode == REQUEST_FLOAT_ICON_STATIC || requestCode == REQUEST_FLOAT_ICON_GIF) &&
             resultCode == RESULT_OK
         ) {
-            val uris = buildList {
-                data?.data?.let(::add)
-                data?.clipData?.let { clip ->
-                    for (index in 0 until clip.itemCount) add(clip.getItemAt(index).uri)
-                }
-            }.distinct()
-            if (uris.isEmpty()) return
-            try {
-                uris.forEach { uri ->
-                    // Best effort: gallery URIs keep working for this session anyway.
-                    runCatching {
-                        contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
-                }
-                if (requestCode == REQUEST_FLOAT_ICON_GIF) {
-                    AppPrefs.setFloatBallGifUri(this, uris.first().toString())
-                    AppPrefs.setFloatBallGifPlayEnabled(this, false)
-                    startActivityForResult(Intent(this, FloatBallIconCropActivity::class.java).apply {
-                        putExtra(FloatBallIconCropActivity.EXTRA_MODE, "gif")
-                        putExtra(FloatBallIconCropActivity.EXTRA_URI, uris.first().toString())
-                    }, REQUEST_FLOAT_ICON_CROP)
-                } else {
-                    val staticUris = uris.filterNot { uri ->
-                        contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true ||
-                            uri.toString().lowercase().endsWith(".gif")
-                    }
-                    if (staticUris.isEmpty()) {
-                        Toast.makeText(this, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
-                        return
-                    }
-                    AppPrefs.setFloatBallStaticUris(this, staticUris.map(Uri::toString))
-                    AppPrefs.setFloatBallSlideshowEnabled(this, false)
-                    startActivityForResult(Intent(this, FloatBallIconCropActivity::class.java).apply {
-                        putExtra(FloatBallIconCropActivity.EXTRA_MODE, "static")
-                        putExtra(FloatBallIconCropActivity.EXTRA_URI, staticUris.first().toString())
-                    }, REQUEST_FLOAT_ICON_CROP)
-                }
-                updateFloatBall()
-            } catch (error: SecurityException) {
-                Toast.makeText(this, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
-            }
+            val mode = FloatBallIconImport.apply(
+                this,
+                data,
+                requestCode == REQUEST_FLOAT_ICON_GIF
+            ) ?: return
+            openFloatBallIconCrop(mode)
+            updateFloatBall()
         } else if (requestCode == REQUEST_ASSISTANT_ROLE) {
             Toast.makeText(
                 this,
