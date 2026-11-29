@@ -710,14 +710,9 @@ class BackgroundRecordingService : Service() {
             val microphonePermissionMissing =
                 context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
                     android.content.pm.PackageManager.PERMISSION_GRANTED
-            val notificationPermissionMissing =
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (microphonePermissionMissing ||
-                notificationPermissionMissing ||
-                !Settings.canDrawOverlays(context)
-            ) {
+            // POST_NOTIFICATIONS only hides the ongoing card, so a missing
+            // notification grant never blocks a quick recording.
+            if (microphonePermissionMissing || !Settings.canDrawOverlays(context)) {
                 launchRecordingActivity(context)
                 return
             }

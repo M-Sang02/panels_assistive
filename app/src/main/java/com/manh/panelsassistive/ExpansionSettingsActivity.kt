@@ -136,6 +136,40 @@ class ExpansionSettingsActivity : Activity() {
     private fun shortcutCard(): LinearLayout = GlassUi.glassCard(this).apply {
         addView(cardHeader("corner-up-right", "Lối tắt"))
         addView(hint("Thêm, đổi, xoá hoặc đổi thứ tự lối tắt tại đây. Nhấn giữ lối tắt ứng dụng trong bảng để mở cửa sổ nổi; bảng tự thu gọn khi không có lối tắt."))
+        addView(LinearLayout(this@ExpansionSettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(4), dp(8))
+            background = GlassUi.glassSurface(this@ExpansionSettingsActivity, 14)
+            addView(
+                LucideGlyphView(this@ExpansionSettingsActivity, "log-out", GlassUi.ACCENT),
+                LinearLayout.LayoutParams(dp(20), dp(20))
+            )
+            addView(LinearLayout(this@ExpansionSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(8), 0)
+                addView(TextView(this@ExpansionSettingsActivity).apply {
+                    text = "Tự đóng bảng sau khi nhấn lối tắt"
+                    textSize = 14f
+                    setTextColor(GlassUi.TEXT_PRIMARY)
+                })
+                addView(TextView(this@ExpansionSettingsActivity).apply {
+                    text = "Khoanh vùng tìm kiếm, ghi âm nhanh, ẩn và bật/tắt bóng nổi luôn đóng bảng trước khi chạy."
+                    textSize = 11f
+                    setTextColor(GlassUi.TEXT_MUTED)
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(GlassUi.switch(
+                this@ExpansionSettingsActivity,
+                AppPrefs.expansionAutoCloseShortcut(this@ExpansionSettingsActivity)
+            ) { enabled ->
+                AppPrefs.setExpansionAutoCloseShortcut(this@ExpansionSettingsActivity, enabled)
+            })
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
         val shortcuts = AppPrefs.expansionShortcuts(this@ExpansionSettingsActivity)
         val grid = LinearLayout(this@ExpansionSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL

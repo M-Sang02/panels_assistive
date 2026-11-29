@@ -456,12 +456,21 @@ class FloatBallSettingsActivity : Activity() {
     }
 
     private fun pickStaticImage() {
-        ImagePicker.start(this, REQUEST_STATIC, multiple = true)
+        if (!ImagePicker.start(this, REQUEST_STATIC, multiple = true)) {
+            Toast.makeText(this, R.string.image_picker_unavailable, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun pickGifImage() {
-        ImagePicker.start(this, REQUEST_GIF, mime = "image/gif")
+        if (!ImagePicker.start(this, REQUEST_GIF, mime = "image/gif")) {
+            Toast.makeText(this, R.string.image_picker_unavailable, Toast.LENGTH_LONG).show()
+        }
     }
+
+    private fun isGif(uri: Uri): Boolean =
+        runCatching { contentResolver.getType(uri) }.getOrNull()
+            ?.equals("image/gif", ignoreCase = true) == true ||
+            uri.toString().lowercase().substringBefore('?').endsWith(".gif")
 
     private fun openCrop(mode: AppPrefs.FloatBallIconMode) {
         val uri = if (mode == AppPrefs.FloatBallIconMode.GIF) AppPrefs.floatBallGifUri(this)
@@ -476,6 +485,7 @@ class FloatBallSettingsActivity : Activity() {
     @Deprecated("Handles the system picker result on supported Android versions")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        HideFromRecents.endExternalResult()
         if (requestCode == REQUEST_CROP) {
             updateFloatBall()
             return
@@ -499,14 +509,16 @@ class FloatBallSettingsActivity : Activity() {
                 }
             }
             if (requestCode == REQUEST_GIF) {
-                AppPrefs.setFloatBallGifUri(this, uris.first().toString())
+                val gifUri = uris.firstOrNull(::isGif)
+                if (gifUri == null) {
+                    Toast.makeText(this, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
+                    return
+                }
+                AppPrefs.setFloatBallGifUri(this, gifUri.toString())
                 AppPrefs.setFloatBallGifPlayEnabled(this, false)
                 openCrop(AppPrefs.FloatBallIconMode.GIF)
             } else {
-                val staticUris = uris.filterNot { uri ->
-                    contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true ||
-                        uri.toString().lowercase().endsWith(".gif")
-                }
+                val staticUris = uris.filterNot(::isGif)
                 if (staticUris.isEmpty()) {
                     Toast.makeText(this, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
                     return

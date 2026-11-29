@@ -256,6 +256,7 @@ object AppPrefs {
     private const val KEY_TAB_TRANSITION = "tab_transition"
     private const val KEY_PANEL_FREE_MODE = "panel_free_mode"
     private const val KEY_FREEFORM_APPS = "freeform_apps"
+    private const val KEY_FREEFORM_SHORTCUTS = "freeform_shortcuts"
     private const val KEY_FREEFORM_POLICY = "freeform_launch_policy"
     private const val KEY_FREEFORM_MODE = "freeform_oem_mode"
     private const val KEY_FREEFORM_FOLLOW = "freeform_follow_trigger"
@@ -275,6 +276,7 @@ object AppPrefs {
     const val WIDGET_NO_APP = "__none__"
     private const val KEY_EXPANSION_SLIDERS = "expansion_sliders"
     private const val KEY_EXPANSION_RINGER = "expansion_ringer_modes"
+    private const val KEY_EXPANSION_AUTO_CLOSE = "expansion_auto_close_shortcut"
     private const val KEY_PANEL_LABELS = "panel_labels"
     private const val KEY_PANEL_MOVE_STEP = "panel_move_step"
     private const val KEY_CLOSE_PANEL_AFTER_TAP = "close_panel_after_tap"
@@ -512,7 +514,10 @@ object AppPrefs {
                 is Boolean -> encoded.put("type", "boolean").put("value", value)
                 is Int -> encoded.put("type", "int").put("value", value)
                 is Long -> encoded.put("type", "long").put("value", value)
-                is Float -> encoded.put("type", "float").put("value", value.toDouble())
+                is Float -> {
+                    if (!value.isFinite()) return@forEach
+                    encoded.put("type", "float").put("value", value.toDouble())
+                }
                 is String -> encoded.put("type", "string").put("value", value)
                 is Set<*> -> {
                     // Skip exotic sets instead of failing the whole backup.
@@ -558,64 +563,68 @@ object AppPrefs {
         }
         // The panel JSON is already part of the preferences above; the widget
         // providers are recorded too so the cards can be re-bound on restore.
-        val boardWidgets = JSONArray()
-        val widgetManager = AppWidgetManager.getInstance(context)
-        listOf(false, true).forEach { landscape ->
-            panelPages(context, landscape).forEach pageLoop@ { page ->
-                page.items.filter { it.type == PanelItemType.WIDGET }.forEach itemLoop@ { item ->
-                    val widgetId = item.value.toIntOrNull() ?: return@itemLoop
-                    val info = widgetManager.getAppWidgetInfo(widgetId) ?: return@itemLoop
-                    boardWidgets.put(
-                        JSONObject()
-                            .put("landscape", landscape)
-                            .put("pageId", page.id)
-                            .put("instanceId", item.instanceId)
-                            .put("provider", info.provider.flattenToString())
-                            .put("label", item.label)
-                            .put("sourceId", widgetId)
-                    )
+        runCatching {
+            val boardWidgets = JSONArray()
+            val widgetManager = AppWidgetManager.getInstance(context)
+            listOf(false, true).forEach { landscape ->
+                panelPages(context, landscape).forEach pageLoop@ { page ->
+                    page.items.filter { it.type == PanelItemType.WIDGET }.forEach itemLoop@ { item ->
+                        val widgetId = item.value.toIntOrNull() ?: return@itemLoop
+                        val info = widgetManager.getAppWidgetInfo(widgetId) ?: return@itemLoop
+                        boardWidgets.put(
+                            JSONObject()
+                                .put("landscape", landscape)
+                                .put("pageId", page.id)
+                                .put("instanceId", item.instanceId)
+                                .put("provider", info.provider.flattenToString())
+                                .put("label", item.label)
+                                .put("sourceId", widgetId)
+                        )
+                    }
                 }
             }
-        }
-        result.put("boardWidgets", boardWidgets)
+            result.put("boardWidgets", boardWidgets)
+        }.onFailure { Log.w(TAG, "Unable to export board widget metadata", it) }
         // Gallery URIs rarely survive another device, so each image card is
         // embedded as one picture (the cover) inside the JSON backup.
-        val imageWidgets = JSONArray()
-        var imageBudget = MAX_BACKUP_IMAGE_TOTAL_BYTES
-        imageWidgetIds(context).forEach { widgetId ->
-            val uris = imageWidgetUris(context, widgetId)
-            val cover = imageWidgetCover(context, widgetId)?.takeIf { it in uris }
-                ?: uris.first()
-            val entry = JSONObject()
-                .put("sourceId", widgetId)
-                .put("uris", JSONArray(uris))
-                .put("cover", cover)
-                .put("qrMode", imageWidgetQrMode(context, widgetId))
-                .put("qr", imageWidgetQr(context, widgetId)?.toJson().orEmpty())
-            if (!cover.isNullOrBlank()) {
-                val bytes = readImageBytes(context, cover, minOf(imageBudget, MAX_BACKUP_IMAGE_BYTES))
-                if (bytes != null && bytes.isNotEmpty()) {
-                    imageBudget -= bytes.size
-                    entry.put(
-                        "image",
-                        JSONObject()
-                            .put(
-                                "mimeType",
-                                context.contentResolver.getType(Uri.parse(cover)) ?: "image/*"
-                            )
-                            .put(
-                                "base64",
-                                android.util.Base64.encodeToString(
-                                    bytes,
-                                    android.util.Base64.NO_WRAP
+        runCatching {
+            val imageWidgets = JSONArray()
+            var imageBudget = MAX_BACKUP_IMAGE_TOTAL_BYTES
+            imageWidgetIds(context).forEach { widgetId ->
+                val uris = imageWidgetUris(context, widgetId)
+                val cover = imageWidgetCover(context, widgetId)?.takeIf { it in uris }
+                    ?: uris.first()
+                val entry = JSONObject()
+                    .put("sourceId", widgetId)
+                    .put("uris", JSONArray(uris))
+                    .put("cover", cover)
+                    .put("qrMode", imageWidgetQrMode(context, widgetId))
+                    .put("qr", imageWidgetQr(context, widgetId)?.toJson().orEmpty())
+                if (!cover.isNullOrBlank()) {
+                    val bytes = readImageBytes(context, cover, minOf(imageBudget, MAX_BACKUP_IMAGE_BYTES))
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        imageBudget -= bytes.size
+                        entry.put(
+                            "image",
+                            JSONObject()
+                                .put(
+                                    "mimeType",
+                                    context.contentResolver.getType(Uri.parse(cover)) ?: "image/*"
                                 )
-                            )
-                    )
+                                .put(
+                                    "base64",
+                                    android.util.Base64.encodeToString(
+                                        bytes,
+                                        android.util.Base64.NO_WRAP
+                                    )
+                                )
+                        )
+                    }
                 }
+                imageWidgets.put(entry)
             }
-            imageWidgets.put(entry)
-        }
-        result.put("imageWidgets", imageWidgets)
+            result.put("imageWidgets", imageWidgets)
+        }.onFailure { Log.w(TAG, "Unable to export image widget contents", it) }
         return result.toString(2)
     }
 
@@ -664,19 +673,20 @@ object AppPrefs {
         val keys = values.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            val encoded = values.getJSONObject(key)
-            val value = encoded.get("value")
-            when (encoded.getString("type")) {
-                "boolean" -> editor.putBoolean(key, encoded.getBoolean("value"))
-                "int" -> editor.putInt(key, encoded.getInt("value"))
-                "long" -> editor.putLong(key, encoded.getLong("value"))
-                "float" -> editor.putFloat(key, encoded.getDouble("value").toFloat())
-                "string" -> editor.putString(key, encoded.getString("value"))
-                "string_set" -> {
-                    val array = value as? JSONArray
-                    if (array != null) {
-                        val items = (0 until array.length()).map { array.getString(it) }.toSet()
-                        editor.putStringSet(key, items)
+            val encoded = values.optJSONObject(key) ?: continue
+            runCatching {
+                when (encoded.getString("type")) {
+                    "boolean" -> editor.putBoolean(key, encoded.getBoolean("value"))
+                    "int" -> editor.putInt(key, encoded.getInt("value"))
+                    "long" -> editor.putLong(key, encoded.getLong("value"))
+                    "float" -> editor.putFloat(key, encoded.getDouble("value").toFloat())
+                    "string" -> editor.putString(key, encoded.getString("value"))
+                    "string_set" -> {
+                        val value = encoded.optJSONArray("value")
+                        if (value != null) {
+                            val items = (0 until value.length()).map { value.getString(it) }.toSet()
+                            editor.putStringSet(key, items)
+                        }
                     }
                 }
             }
@@ -685,27 +695,31 @@ object AppPrefs {
             val name = "float-ball-icon-${UUID.randomUUID()}"
             val file = java.io.File(context.filesDir, name)
             val temporaryFile = java.io.File(context.filesDir, "$name.tmp")
-            try {
-                temporaryFile.outputStream().use { it.write(bytes) }
-                if (!temporaryFile.renameTo(file)) {
-                    throw java.io.IOException("Unable to store the imported Float Ball icon.")
+            val importedUri = runCatching {
+                try {
+                    temporaryFile.outputStream().use { it.write(bytes) }
+                    if (!temporaryFile.renameTo(file)) {
+                        throw java.io.IOException("Unable to store the imported Float Ball icon.")
+                    }
+                } finally {
+                    if (temporaryFile.exists()) temporaryFile.delete()
                 }
-            } finally {
-                if (temporaryFile.exists()) temporaryFile.delete()
-            }
-            val importedUri = android.net.Uri.fromFile(file).toString()
-            editor.putString(KEY_FLOAT_BALL_ICON_URI, importedUri)
-            if (iconMimeType.equals("image/gif", ignoreCase = true)) {
-                editor.putString(KEY_FLOAT_BALL_ICON_MODE, "gif")
-                editor.putString(KEY_FLOAT_BALL_GIF_URI, importedUri)
-                editor.putBoolean(KEY_FLOAT_BALL_GIF_PLAY, false)
-            } else {
-                editor.putString(KEY_FLOAT_BALL_ICON_MODE, "static")
-                editor.putString(
-                    KEY_FLOAT_BALL_STATIC_URIS,
-                    JSONArray().put(importedUri).toString()
-                )
-                editor.putBoolean(KEY_FLOAT_BALL_SLIDESHOW, false)
+                android.net.Uri.fromFile(file).toString()
+            }.getOrNull()
+            if (importedUri != null) {
+                editor.putString(KEY_FLOAT_BALL_ICON_URI, importedUri)
+                if (iconMimeType.equals("image/gif", ignoreCase = true)) {
+                    editor.putString(KEY_FLOAT_BALL_ICON_MODE, "gif")
+                    editor.putString(KEY_FLOAT_BALL_GIF_URI, importedUri)
+                    editor.putBoolean(KEY_FLOAT_BALL_GIF_PLAY, false)
+                } else {
+                    editor.putString(KEY_FLOAT_BALL_ICON_MODE, "static")
+                    editor.putString(
+                        KEY_FLOAT_BALL_STATIC_URIS,
+                        JSONArray().put(importedUri).toString()
+                    )
+                    editor.putBoolean(KEY_FLOAT_BALL_SLIDESHOW, false)
+                }
             }
         }
         val homeWidgetBaseline = homeImageWidgetIds(context).joinToString(",")
@@ -758,7 +772,9 @@ object AppPrefs {
         } else {
             editor.remove(KEY_PENDING_BOARD_WIDGETS)
         }
-        editor.apply()
+        if (!editor.commit()) {
+            throw java.io.IOException("Unable to save imported settings.")
+        }
     }
 
     const val REQUEST_BIND_BOARD = 47
@@ -1350,6 +1366,29 @@ object AppPrefs {
         savePanelPages(context, landscape, pages)
     }
 
+    /** Copies a panel (layout, style and items) right after the source page. */
+    fun duplicatePanel(
+        context: Context,
+        landscape: Boolean,
+        id: String,
+        name: String
+    ): WidgetPanelPage? {
+        val pages = panelPages(context, landscape).toMutableList()
+        val index = pages.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        val source = pages[index]
+        // A bound widget id can only live in one panel, so the copy keeps
+        // apps, shortcuts and actions but starts without the widgets.
+        val copy = source.copy(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            items = source.items.filter { it.type != PanelItemType.WIDGET }
+        )
+        pages.add(index + 1, copy)
+        savePanelPages(context, landscape, pages)
+        return copy
+    }
+
     fun movePanel(context: Context, landscape: Boolean, fromIndex: Int, toIndex: Int) {
         val pages = panelPages(context, landscape).toMutableList()
         if (fromIndex !in pages.indices || toIndex !in pages.indices || fromIndex == toIndex) return
@@ -1723,6 +1762,14 @@ object AppPrefs {
         store(context).edit().putBoolean(KEY_CLOSE_PANEL_AFTER_TAP, enabled).apply()
     }
 
+    /** Expansion panel: close after a shortcut? A few feature actions always close. */
+    fun expansionAutoCloseShortcut(context: Context) =
+        store(context).getBoolean(KEY_EXPANSION_AUTO_CLOSE, true)
+
+    fun setExpansionAutoCloseShortcut(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_EXPANSION_AUTO_CLOSE, enabled).apply()
+    }
+
     /** Free mode lets panel items overlap each other; manual resize/move stays unchanged. */
     fun panelFreeMode(context: Context) =
         store(context).getBoolean(KEY_PANEL_FREE_MODE, false)
@@ -1737,6 +1784,17 @@ object AppPrefs {
 
     fun setFreeformApps(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_FREEFORM_APPS, enabled).apply()
+    }
+
+    /**
+     * Separate switch for app/shortcut actions run from floating-ball gestures,
+     * the assistant replacement and the expansion panel.
+     */
+    fun freeformShortcuts(context: Context) =
+        store(context).getBoolean(KEY_FREEFORM_SHORTCUTS, false)
+
+    fun setFreeformShortcuts(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_FREEFORM_SHORTCUTS, enabled).apply()
     }
 
     /** One orientation's freeform geometry; every value is a percent of the screen. */
@@ -2946,6 +3004,8 @@ object ActionDispatcher {
     private fun dispatchSelectedShortcut(context: Context, action: String) {
         try {
             val value = Uri.decode(action.split(':', limit = 3).getOrNull(1).orEmpty())
+            // Gesture/assistant shortcuts get their own freeform switch.
+            if (FloatingApps.openShortcut(context, value)) return
             if (LauncherShortcut.isLauncherShortcut(value)) {
                 if (LauncherShortcut.launch(context, value)) return
                 // The assistant/launcher role was revoked since the shortcut
@@ -3205,6 +3265,27 @@ object LauncherShortcut {
         }.getOrDefault(false)
     }
 
+    /**
+     * Starts the shortcut with ActivityOptions in the bundle so the platform
+     * can place it in a freeform window. Falls back to the info-based call.
+     */
+    fun launchWithOptions(context: Context, value: String, options: Bundle): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val (packageName, shortcutId) = decode(value) ?: return false
+        val service = launcherApps(context) ?: return false
+        val user = Process.myUserHandle()
+        val started = runCatching {
+            service.startShortcut(packageName, shortcutId, null, options, user)
+            true
+        }.getOrDefault(false)
+        if (started) return true
+        val info = findInfo(context, packageName, shortcutId) ?: return false
+        return runCatching {
+            service.startShortcut(info, null, options)
+            true
+        }.getOrDefault(false)
+    }
+
     /** Manifest, dynamic and pinned shortcuts of every launcher app. */
     fun queryAll(context: Context): List<ShortcutInfo> {
         if (!hasAccess(context)) return emptyList()
@@ -3378,16 +3459,11 @@ object LauncherShortcut {
         artwork.setBounds(inset, inset, size - inset, size - inset)
         artwork.draw(canvas)
         // Badge about a third of the tile, tucked into the bottom-right
-        // corner like the launcher's own shortcut artwork.
+        // corner like the launcher's own shortcut artwork. No backing plate:
+        // a white disc showed through every icon pack.
         val badge = (size * 0.36f).toInt().coerceAtLeast(12)
         val margin = size * 0.01f
         val center = size - badge / 2f - margin
-        canvas.drawCircle(
-            center,
-            center,
-            badge / 2f + size * 0.02f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        )
         val packed = IconPacks.resolve(
             context,
             PanelItemType.APP,
@@ -3395,7 +3471,7 @@ object LauncherShortcut {
             appIcon,
             badge
         ) ?: appIcon
-        val inner = (badge * 0.84f).toInt()
+        val inner = (badge * 0.92f).toInt()
         val start = (center - inner / 2f).toInt()
         packed.setBounds(start, start, start + inner, start + inner)
         packed.draw(canvas)
@@ -3420,45 +3496,51 @@ object LauncherShortcut {
     }
 }
 
-/**
- * Picks pictures from the gallery: the Android photo picker where it exists,
- * a gallery ACTION_PICK below Android 13 and ACTION_GET_CONTENT only when
- * several pictures are needed. Never the document browser.
- */
+/** Opens the system photo picker with gallery and content-provider fallbacks. */
 object ImagePicker {
     fun start(
         activity: Activity,
         requestCode: Int,
         multiple: Boolean = false,
         mime: String = "image/*"
-    ) {
-        val photoPicker = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                type = mime
-                if (multiple) {
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    runCatching {
-                        putExtra(
-                            MediaStore.EXTRA_PICK_IMAGES_MAX,
-                            MediaStore.getPickImagesMaxLimit()
-                        )
+    ): Boolean {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                    type = "image/*"
+                    if (multiple) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        runCatching {
+                            putExtra(
+                                MediaStore.EXTRA_PICK_IMAGES_MAX,
+                                MediaStore.getPickImagesMaxLimit()
+                            )
+                        }
                     }
-                }
+                })
             }
-        } else {
-            null
+            add(Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                setType(mime)
+                if (multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            })
+            if (!multiple) {
+                add(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+                    if (mime != "image/*") type = mime
+                })
+            }
         }
-        val multiplePicker = Intent(Intent.ACTION_GET_CONTENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType(mime)
-            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        val singlePicker = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-            .apply { if (mime != "image/*") type = mime }
-        val fallback = if (multiple) multiplePicker else singlePicker
-        val resolved = listOfNotNull(photoPicker, fallback, multiplePicker)
-            .firstOrNull { it.resolveActivity(activity.packageManager) != null }
-            ?: multiplePicker
-        activity.startActivityForResult(resolved, requestCode)
+        HideFromRecents.beginExternalResult()
+        candidates.forEach { intent ->
+            try {
+                activity.startActivityForResult(intent, requestCode)
+                return true
+            } catch (_: android.content.ActivityNotFoundException) {
+            } catch (_: SecurityException) {
+            }
+        }
+        HideFromRecents.endExternalResult()
+        return false
     }
 }
 
@@ -3649,7 +3731,20 @@ object HideFromRecents {
     private var pendingHide: Runnable? = null
 
     @Volatile
+    private var awaitingExternalResult = false
+
+    @Volatile
     private var installed = false
+
+    fun beginExternalResult() {
+        awaitingExternalResult = true
+        pendingHide?.let { handler.removeCallbacks(it) }
+        pendingHide = null
+    }
+
+    fun endExternalResult() {
+        awaitingExternalResult = false
+    }
 
     fun install(application: android.app.Application) {
         if (installed) return
@@ -3666,6 +3761,7 @@ object HideFromRecents {
 
                 override fun onActivityResumed(activity: Activity) {
                     resumed.incrementAndGet()
+                    awaitingExternalResult = false
                     pendingHide?.let { handler.removeCallbacks(it) }
                     pendingHide = null
                 }
@@ -3681,9 +3777,11 @@ object HideFromRecents {
                     // card; excluding the task at pause time keeps it out of the
                     // overview before its snapshot is taken.
                     setExcluded(activity, true)
+                    if (awaitingExternalResult) return
                     val runnable = Runnable {
                         pendingHide = null
                         if (resumed.get() > 0) return@Runnable
+                        if (awaitingExternalResult) return@Runnable
                         if (!AppPrefs.hideFromRecents(activity)) return@Runnable
                         if (activity.isFinishing || activity.isDestroyed) return@Runnable
                         runCatching { activity.finishAndRemoveTask() }

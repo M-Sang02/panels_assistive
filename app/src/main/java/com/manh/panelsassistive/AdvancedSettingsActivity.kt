@@ -46,9 +46,11 @@ class AdvancedSettingsActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/json")
             .putExtra(Intent.EXTRA_TITLE, "panels-assistive-settings.json")
+        HideFromRecents.beginExternalResult()
         try {
             startActivityForResult(intent, REQUEST_EXPORT_SETTINGS)
         } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
             android.util.Log.e(TAG, "Unable to open the export picker", error)
             Toast.makeText(this, R.string.settings_file_error, Toast.LENGTH_LONG).show()
         }
@@ -57,10 +59,16 @@ class AdvancedSettingsActivity : Activity() {
     private fun importBackup() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/json")
+            .setType("*/*")
+            .putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/json", "text/plain", "application/octet-stream")
+            )
+        HideFromRecents.beginExternalResult()
         try {
             startActivityForResult(intent, REQUEST_IMPORT_SETTINGS)
         } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
             android.util.Log.e(TAG, "Unable to open the import picker", error)
             Toast.makeText(this, R.string.settings_file_error, Toast.LENGTH_LONG).show()
         }
@@ -68,15 +76,17 @@ class AdvancedSettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        HideFromRecents.endExternalResult()
         if (AppPrefs.handleRestoreResult(this, requestCode, resultCode)) return
         if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (requestCode) {
             REQUEST_EXPORT_SETTINGS -> try {
                 val serialized = AppPrefs.exportSettings(this)
-                val output = contentResolver.openOutputStream(uri)
+                if (serialized.isBlank()) throw java.io.IOException("Empty settings backup.")
+                val output = contentResolver.openOutputStream(uri, "w")
                     ?: throw java.io.IOException("Unable to open the selected file.")
-                output.bufferedWriter(Charsets.UTF_8).use { it.write(serialized) }
+                output.use { it.write(serialized.toByteArray(Charsets.UTF_8)) }
                 Toast.makeText(this, R.string.settings_exported, Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 android.util.Log.e(TAG, "Unable to export settings", error)
@@ -85,7 +95,10 @@ class AdvancedSettingsActivity : Activity() {
             REQUEST_IMPORT_SETTINGS -> try {
                 val input = contentResolver.openInputStream(uri)
                     ?: throw java.io.IOException("Unable to open the selected file.")
-                val serialized = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val serialized = input.bufferedReader(Charsets.UTF_8).use {
+                    it.readText().removePrefix("\uFEFF").trim()
+                }
+                if (serialized.isBlank()) throw java.io.IOException("Empty settings backup.")
                 AppPrefs.importSettings(this, serialized)
                 if (AppPrefs.floatBallEnabled(this)) {
                     if (Settings.canDrawOverlays(this)) {

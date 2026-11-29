@@ -40,9 +40,26 @@ object PanelColorPicker {
         val sheet = GlassDialogs.sheet(
             activity,
             title,
-            "Kéo trên bảng, kéo thanh sắc độ hoặc nhập mã màu bằng tay."
+            "Kéo trên bảng, kéo thanh sắc độ hoặc nhập mã màu bằng tay.",
+            cancelLabel = null
         )
         PickerUi(activity, initial, onColor).build(sheet.content)
+        // Huỷ and OK share one footer row; OK confirms the picked colour.
+        sheet.content.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, GlassUi.dp(activity, 12), 0, GlassUi.dp(activity, 8))
+            addView(
+                GlassUi.actionButton(activity, "Huỷ") { sheet.dismiss() },
+                LinearLayout.LayoutParams(0, GlassUi.dp(activity, 44), 1f)
+            )
+            addView(
+                GlassUi.actionButton(activity, "OK", prominent = true) { sheet.dismiss() },
+                LinearLayout.LayoutParams(0, GlassUi.dp(activity, 44), 1f).apply {
+                    marginStart = GlassUi.dp(activity, 10)
+                }
+            )
+        })
         sheet.show()
     }
 

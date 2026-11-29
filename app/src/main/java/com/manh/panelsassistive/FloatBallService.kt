@@ -48,11 +48,11 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -762,26 +762,127 @@ class FloatBallService : Service() {
         val removedWidgetIds = mutableSetOf<Int>()
         lateinit var renderRows: () -> Unit
 
-        fun confirmDeletePanel(panelId: String) {
-            val page = AppPrefs.panelPages(this, landscape).firstOrNull { it.id == panelId } ?: return
-            val confirmation = AlertDialog.Builder(this)
-                .setTitle(R.string.delete_panel)
-                .setMessage(getString(R.string.panel_order_delete_confirmation, page.name))
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.delete_panel) { _, _ ->
-                    val latestPages = AppPrefs.panelPages(this, landscape)
-                    val removedPage = latestPages.firstOrNull { it.id == panelId } ?: return@setPositiveButton
-                    removedPage.items.filter { it.type == PanelItemType.WIDGET }.forEach { item ->
-                        item.value.toIntOrNull()?.let(removedWidgetIds::add)
+        fun removePanelContents(page: WidgetPanelPage) {
+            page.items.filter { it.type == PanelItemType.WIDGET }.forEach { item ->
+                item.value.toIntOrNull()?.let(removedWidgetIds::add)
+            }
+            AppPrefs.removePanel(this, landscape, page.id)
+            refreshPopupAfterDismiss = true
+            renderRows()
+            if (AppPrefs.panelPages(this, landscape).size < 2) dialog.dismiss()
+        }
+
+        fun confirmDeletePanel(page: WidgetPanelPage) {
+            val sheet = GlassDialogs.sheetOverlay(
+                this,
+                getString(R.string.delete_panel),
+                getString(R.string.panel_order_delete_confirmation, page.name),
+                cancelLabel = null
+            )
+            sheet.content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(10))
+                addView(
+                    GlassDialogs.roundButton(this@FloatBallService, "x", prominent = false) {
+                        sheet.dismiss()
+                    },
+                    LinearLayout.LayoutParams(0, dp(52), 1f)
+                )
+                addView(
+                    GlassDialogs.roundButton(this@FloatBallService, "check", prominent = true) {
+                        sheet.dismiss()
+                        removePanelContents(page)
+                    },
+                    LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                        marginStart = dp(10)
                     }
-                    AppPrefs.removePanel(this, landscape, panelId)
-                    refreshPopupAfterDismiss = true
-                    renderRows()
-                    if (AppPrefs.panelPages(this, landscape).size < 2) dialog.dismiss()
+                )
+            })
+            sheet.show(overlayWindowType())
+        }
+
+        fun renamePanel(page: WidgetPanelPage) {
+            val sheet = GlassDialogs.sheetOverlay(
+                this,
+                getString(R.string.rename_panel),
+                "Đặt tên mới cho bảng."
+            )
+            val input = EditText(this).apply {
+                setText(page.name)
+                setSelection(page.name.length)
+                setSingleLine(true)
+                hint = getString(R.string.panel_name_hint)
+                setHintTextColor(GlassUi.TEXT_MUTED)
+                setTextColor(GlassUi.TEXT_PRIMARY)
+                textSize = 15f
+                background = GlassUi.fieldBackground(this@FloatBallService, 14)
+                setPadding(dp(14), 0, dp(14), 0)
+            }
+            sheet.content.addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(50)
+            ))
+            sheet.content.addView(GlassUi.actionButton(this, "Lưu", prominent = true) {
+                val name = input.text.toString().trim()
+                if (name.isBlank()) {
+                    input.error = getString(R.string.panel_name_required)
+                    return@actionButton
                 }
-                .create()
-            confirmation.window?.setType(overlayWindowType())
-            confirmation.show()
+                sheet.dismiss()
+                AppPrefs.updatePanel(this, landscape, page.copy(name = name))
+                refreshPopupAfterDismiss = true
+                renderRows()
+            })
+            sheet.show(overlayWindowType())
+        }
+
+        fun duplicatePanel(page: WidgetPanelPage) {
+            val existing = AppPrefs.panelPages(this, landscape).map { it.name }.toSet()
+            var candidate = "${page.name} (bản sao)"
+            var index = 2
+            while (candidate in existing) {
+                candidate = "${page.name} (bản sao $index)"
+                index++
+            }
+            AppPrefs.duplicatePanel(this, landscape, page.id, candidate) ?: return
+            refreshPopupAfterDismiss = true
+            renderRows()
+        }
+
+        fun showRowActions(page: WidgetPanelPage) {
+            val actions = listOf(
+                GlassDialogs.Item(
+                    "rename",
+                    getString(R.string.rename_panel),
+                    "Đổi tên bảng",
+                    glyph = "pencil"
+                ),
+                GlassDialogs.Item(
+                    "duplicate",
+                    getString(R.string.duplicate_panel),
+                    "Tạo một bản sao y hệt",
+                    glyph = "copy"
+                ),
+                GlassDialogs.Item(
+                    "delete",
+                    getString(R.string.delete_panel),
+                    "Xoá bảng và các mục bên trong",
+                    glyph = "trash"
+                )
+            )
+            GlassDialogs.showOverlay(
+                this,
+                page.name,
+                actions,
+                windowType = overlayWindowType()
+            ) { item ->
+                when (item.id) {
+                    "rename" -> renamePanel(page)
+                    "duplicate" -> duplicatePanel(page)
+                    "delete" -> confirmDeletePanel(page)
+                }
+            }
         }
 
         renderRows = {
@@ -807,42 +908,40 @@ class FloatBallService : Service() {
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER_VERTICAL
                 }, LinearLayout.LayoutParams(0, dp(42), 1f))
-                fun orderButton(symbol: String, description: Int, enabled: Boolean, action: () -> Unit) =
-                    TextView(this).apply {
-                        text = symbol
-                        textSize = 19f
-                        gravity = Gravity.CENTER
-                        setTextColor(if (enabled) Color.WHITE else Color.GRAY)
-                        contentDescription = getString(description)
-                        isEnabled = enabled
-                        background = roundedControlBackground()
-                        setOnClickListener { if (enabled) action() }
-                    }
-                row.addView(orderButton("↑", R.string.move_panel_up, index > 0) {
+                fun orderIcon(
+                    glyph: String,
+                    tint: Int,
+                    description: Int,
+                    enabled: Boolean,
+                    action: () -> Unit
+                ) = FrameLayout(this).apply {
+                    contentDescription = getString(description)
+                    background = roundedControlBackground()
+                    isEnabled = enabled
+                    alpha = if (enabled) 1f else 0.4f
+                    addView(
+                        LucideGlyphView(this@FloatBallService, glyph, tint),
+                        FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+                    )
+                    setOnClickListener { if (enabled) action() }
+                }
+                row.addView(orderIcon("chevron-up", GlassUi.ICON_COLOR, R.string.move_panel_up, index > 0) {
                     AppPrefs.movePanel(this, landscape, index, index - 1)
                     Toast.makeText(this, R.string.panel_order_changed, Toast.LENGTH_SHORT).show()
                     renderRows()
                 }, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
-                    marginStart = dp(4)
+                    marginStart = dp(6)
                 })
-                row.addView(orderButton("↓", R.string.move_panel_down, index < pages.lastIndex) {
+                row.addView(orderIcon("chevron-down", GlassUi.ICON_COLOR, R.string.move_panel_down, index < pages.lastIndex) {
                     AppPrefs.movePanel(this, landscape, index, index + 1)
                     Toast.makeText(this, R.string.panel_order_changed, Toast.LENGTH_SHORT).show()
                     renderRows()
                 }, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                     marginStart = dp(4)
                 })
-                val more = orderButton("⋮", R.string.panel_actions, true) {}
-                more.setOnClickListener {
-                    val menu = PopupMenu(this, more)
-                    menu.menu.add(0, 1, 0, R.string.delete_panel)
-                    menu.setOnMenuItemClickListener { menuItem ->
-                        if (menuItem.itemId == 1) confirmDeletePanel(page.id)
-                        true
-                    }
-                    menu.show()
-                }
-                row.addView(more, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                row.addView(orderIcon("more-vertical", GlassUi.ICON_COLOR, R.string.panel_actions, true) {
+                    showRowActions(page)
+                }, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
                     marginStart = dp(4)
                 })
                 rows.addView(row, LinearLayout.LayoutParams(
@@ -1352,6 +1451,11 @@ class FloatBallService : Service() {
                             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
                         ))
                         contentDescription = shortcut.label
+                        // Expansion taps follow the auto-close preference; the
+                        // block below replaces the panel-shortcut default tap.
+                        shortcutView.setOnClickListener {
+                            launchExpansionShortcut(shortcut)
+                        }
                         // Long press forces a freeform window; removing shortcuts
                         // stays in Cài đặt → Bảng mở rộng.
                         shortcutView.setOnLongClickListener {
@@ -2241,6 +2345,34 @@ class FloatBallService : Service() {
     private fun scheduleCloseAfterTap() {
         if (AppPrefs.closePanelAfterTap(this)) {
             handler.postDelayed({ removePopup() }, 180)
+        }
+    }
+
+    /**
+     * Expansion shortcuts close the panel by default. Circle search, quick
+     * recording, the ball toggles and the shortcuts that open another floating
+     * panel always close first; the rest can keep the panel open when the
+     * switch is off.
+     */
+    private fun launchExpansionShortcut(shortcut: PanelItem) {
+        val closesBeforeLaunch = shortcut.type == PanelItemType.ACTION &&
+            (shortcut.value == ActionDispatcher.CIRCLE_SEARCH ||
+                shortcut.value == ActionDispatcher.BACKGROUND_RECORDING ||
+                shortcut.value == ActionDispatcher.TOGGLE_FLOAT_BALL ||
+                shortcut.value == ActionDispatcher.WIDGET_POPUP ||
+                shortcut.value == ActionDispatcher.EXPANSION_PANEL ||
+                shortcut.value == ActionDispatcher.BRIGHTNESS_SLIDER ||
+                shortcut.value.startsWith(ActionDispatcher.HIDE_FLOAT_BALL))
+        if (closesBeforeLaunch) {
+            removePopup()
+            handler.postDelayed({ launchPanelItem(shortcut) }, 120)
+            return
+        }
+        if (AppPrefs.expansionAutoCloseShortcut(this)) {
+            launchPanelItem(shortcut)
+            handler.postDelayed({ removePopup() }, 180)
+        } else {
+            launchPanelItem(shortcut)
         }
     }
 

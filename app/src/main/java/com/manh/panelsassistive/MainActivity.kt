@@ -98,22 +98,40 @@ class MainActivity : Activity() {
     }
 
     fun exportSettingsFile() {
-        startActivityForResult(
-            Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/json")
-                .putExtra(Intent.EXTRA_TITLE, "panels-assistive-settings.json"),
-            REQUEST_EXPORT_SETTINGS
-        )
+        HideFromRecents.beginExternalResult()
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json")
+                    .putExtra(Intent.EXTRA_TITLE, "panels-assistive-settings.json"),
+                REQUEST_EXPORT_SETTINGS
+            )
+        } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
+            android.util.Log.e("MainActivity", "Unable to open the export picker", error)
+            Toast.makeText(this, R.string.settings_file_error, Toast.LENGTH_LONG).show()
+        }
     }
 
     fun importSettingsFile() {
-        startActivityForResult(
-            Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/json"),
-            REQUEST_IMPORT_SETTINGS
-        )
+        HideFromRecents.beginExternalResult()
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf("application/json", "text/plain", "application/octet-stream")
+                    ),
+                REQUEST_IMPORT_SETTINGS
+            )
+        } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
+            android.util.Log.e("MainActivity", "Unable to open the import picker", error)
+            Toast.makeText(this, R.string.settings_file_error, Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -121,6 +139,8 @@ class MainActivity : Activity() {
         setIntent(intent)
         if (consumeShortcutAction()) return
         launchRequestedPicker()
+        // A quick recording triggered from outside reuses this activity instance.
+        handlePendingRecordingStart()
     }
 
     /** Launcher shortcuts act and close without showing the settings page. */
@@ -216,19 +236,23 @@ class MainActivity : Activity() {
                 Toast.makeText(this, R.string.camera_permission_denied, Toast.LENGTH_LONG).show()
             }
         } else if (requestCode == REQUEST_RECORDING_PERMISSION) {
-            if (recordingPermissions().isEmpty()) {
+            val microphoneGranted = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (microphoneGranted) {
+                // Notification permission only hides the ongoing card; the
+                // recording still starts so an outside tap is never lost.
+                if (recordingPermissions().isNotEmpty()) {
+                    Toast.makeText(
+                        this,
+                        R.string.recording_notification_permission_denied,
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 handlePendingRecordingStart()
             } else {
                 intent.removeExtra(EXTRA_START_BACKGROUND_RECORDING)
                 intent.removeExtra(EXTRA_RECORDING_OVERLAY_REQUESTED)
-                val deniedMicrophone = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                Toast.makeText(
-                    this,
-                    if (deniedMicrophone) R.string.microphone_permission_denied
-                    else R.string.recording_notification_permission_denied,
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, R.string.microphone_permission_denied, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -236,6 +260,7 @@ class MainActivity : Activity() {
     @Deprecated("Handles the system picker result on supported Android versions")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        HideFromRecents.endExternalResult()
         if (AppPrefs.handleRestoreResult(this, requestCode, resultCode)) return
         if ((requestCode == REQUEST_FLOAT_ICON_STATIC || requestCode == REQUEST_FLOAT_ICON_GIF) &&
             resultCode == RESULT_OK
@@ -294,11 +319,11 @@ class MainActivity : Activity() {
         } else if (requestCode == REQUEST_EXPORT_SETTINGS && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             try {
-                val output = contentResolver.openOutputStream(uri)
+                val serialized = AppPrefs.exportSettings(this)
+                if (serialized.isBlank()) throw java.io.IOException("Empty settings backup.")
+                val output = contentResolver.openOutputStream(uri, "w")
                     ?: throw java.io.IOException("Unable to open the selected file.")
-                output.bufferedWriter(Charsets.UTF_8).use {
-                    it.write(AppPrefs.exportSettings(this))
-                }
+                output.use { it.write(serialized.toByteArray(Charsets.UTF_8)) }
                 Toast.makeText(this, R.string.settings_exported, Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 android.util.Log.e("MainActivity", "Unable to export settings", error)
@@ -309,7 +334,10 @@ class MainActivity : Activity() {
             try {
                 val input = contentResolver.openInputStream(uri)
                     ?: throw java.io.IOException("Unable to open the selected file.")
-                val serialized = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val serialized = input.bufferedReader(Charsets.UTF_8).use {
+                    it.readText().removePrefix("\uFEFF").trim()
+                }
+                if (serialized.isBlank()) throw java.io.IOException("Empty settings backup.")
                 AppPrefs.importSettings(this, serialized)
                 if (AppPrefs.floatBallEnabled(this)) {
                     if (Settings.canDrawOverlays(this)) {
@@ -343,9 +371,13 @@ class MainActivity : Activity() {
 
     private fun handlePendingRecordingStart() {
         if (!intent.getBooleanExtra(EXTRA_START_BACKGROUND_RECORDING, false)) return
-        val missingPermissions = recordingPermissions()
-        if (missingPermissions.isNotEmpty()) {
-            requestPermissions(missingPermissions, REQUEST_RECORDING_PERMISSION)
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                REQUEST_RECORDING_PERMISSION
+            )
             return
         }
         if (!Settings.canDrawOverlays(this)) {

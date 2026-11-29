@@ -1,12 +1,10 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
-import android.app.Dialog
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
 import android.net.Uri
@@ -20,7 +18,6 @@ import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -342,87 +339,76 @@ class RecordingPlaybackActivity : Activity() {
     }
 
     private fun showRecordingActions(recording: RecordingEntry) {
-        lateinit var content: LinearLayout
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(14))
-            background = dialogPanelBackground()
-            addView(text(recording.name, 15, GlassUi.TEXT_PRIMARY, true).apply {
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            addView(text("Chọn thao tác cho bản ghi này.", 12, GlassUi.TEXT_MUTED).apply {
-                setPadding(0, dp(4), 0, dp(10))
-            })
-            addView(GlassUi.actionButton(this@RecordingPlaybackActivity, getString(R.string.share_recording)) {
-                dialogFor(content)?.dismiss()
-                shareRecording(recording)
-            })
-            addView(GlassUi.actionButton(this@RecordingPlaybackActivity, getString(R.string.delete_recording)) {
-                dialogFor(content)?.dismiss()
-                confirmDeleteRecording(recording)
-            }.apply { setTextColor(DANGER) })
-            addView(text(getString(android.R.string.cancel), 13, GlassUi.TEXT_SECONDARY).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(2))
-                isClickable = true
-                setOnClickListener { dialogFor(content)?.dismiss() }
-            })
+        val actions = listOf(
+            GlassDialogs.Item(
+                "share",
+                getString(R.string.share_recording),
+                "Gửi bản ghi qua ứng dụng khác",
+                glyph = "share-2"
+            ),
+            GlassDialogs.Item(
+                "delete",
+                getString(R.string.delete_recording),
+                "Xoá vĩnh viễn bản ghi này",
+                glyph = "trash"
+            )
+        )
+        GlassDialogs.show(this, recording.name, actions) { item ->
+            when (item.id) {
+                "share" -> shareRecording(recording)
+                "delete" -> confirmDeleteRecording(recording)
+            }
         }
-        showGlassDialog(content)
     }
 
     private fun confirmDeleteRecording(recording: RecordingEntry) {
-        lateinit var content: LinearLayout
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(14))
-            background = dialogPanelBackground()
-            addView(text("Xóa bản ghi?", 16, GlassUi.TEXT_PRIMARY, true))
-            addView(text(getString(R.string.delete_recording_confirm), 13, GlassUi.TEXT_SECONDARY).apply {
-                setPadding(0, dp(6), 0, dp(12))
-            })
-            addView(GlassUi.actionButton(
-                this@RecordingPlaybackActivity,
-                getString(R.string.delete_recording),
-                prominent = false
-            ) {
-                dialogFor(content)?.dismiss()
-                val deleted = if (recording.uri.scheme == ContentResolver.SCHEME_CONTENT) {
-                    contentResolver.delete(recording.uri, null, null) > 0
-                } else {
-                    recording.uri.path?.let { File(it).delete() } == true
-                }
-                if (deleted) {
-                    if (intent.action == ACTION_SHOW_RECORDINGS) setContentView(createLibraryContent())
-                    else finish()
-                } else {
-                    Toast.makeText(this@RecordingPlaybackActivity, R.string.recording_library_load_failed, Toast.LENGTH_LONG).show()
-                }
-            }.apply { setTextColor(DANGER) })
-            addView(text(getString(android.R.string.cancel), 13, GlassUi.TEXT_SECONDARY).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(12), 0, dp(2))
-                isClickable = true
-                setOnClickListener { dialogFor(content)?.dismiss() }
+        var sheet: GlassDialogs.Sheet? = null
+        sheet = GlassDialogs.sheet(
+            this,
+            "Xoá bản ghi?",
+            getString(R.string.delete_recording_confirm),
+            cancelLabel = null
+        ).apply {
+            content.addView(LinearLayout(this@RecordingPlaybackActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(10))
+                addView(
+                    GlassDialogs.roundButton(this@RecordingPlaybackActivity, "x", prominent = false) {
+                        sheet?.dismiss()
+                    },
+                    LinearLayout.LayoutParams(0, dp(52), 1f)
+                )
+                addView(
+                    GlassDialogs.roundButton(this@RecordingPlaybackActivity, "check", prominent = true) {
+                        sheet?.dismiss()
+                        val deleted = if (recording.uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                            contentResolver.delete(recording.uri, null, null) > 0
+                        } else {
+                            recording.uri.path?.let { File(it).delete() } == true
+                        }
+                        if (deleted) {
+                            if (intent.action == ACTION_SHOW_RECORDINGS) {
+                                setContentView(createLibraryContent())
+                            } else {
+                                finish()
+                            }
+                        } else {
+                            Toast.makeText(
+                                this@RecordingPlaybackActivity,
+                                R.string.recording_library_load_failed,
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    },
+                    LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                        marginStart = dp(10)
+                    }
+                )
             })
         }
-        showGlassDialog(content)
+        sheet.show()
     }
-
-    private fun showGlassDialog(content: LinearLayout) {
-        val dialog = Dialog(this)
-        dialog.setContentView(content)
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(dp(312), ViewGroup.LayoutParams.WRAP_CONTENT)
-            attributes = attributes.apply { dimAmount = 0.45f }
-        }
-        content.tag = dialog
-        dialog.show()
-    }
-
-    private fun dialogFor(view: View): Dialog? = view.tag as? Dialog
 
     private fun openRecording(recording: RecordingEntry) {
         startActivity(Intent(this, RecordingPlaybackActivity::class.java).setData(recording.uri))
@@ -581,12 +567,6 @@ class RecordingPlaybackActivity : Activity() {
         setStroke(dp(1), Color.argb(90, 124, 190, 255))
     }
 
-    private fun dialogPanelBackground() = GradientDrawable().apply {
-        setColor(Color.argb(246, 16, 31, 49))
-        cornerRadius = dp(22).toFloat()
-        setStroke(dp(1), Color.argb(110, 124, 190, 255))
-    }
-
     private fun text(value: String, sizeSp: Int, color: Int, bold: Boolean = false): TextView =
         TextView(this).apply {
             this.text = value
@@ -602,7 +582,6 @@ class RecordingPlaybackActivity : Activity() {
         const val ACTION_SHOW_RECORDINGS = "com.manh.panelsassistive.action.SHOW_RECORDINGS"
         private const val TAG = "RecordingPlayback"
         private const val TICK_INTERVAL = 300L
-        private val DANGER = Color.rgb(255, 122, 122)
     }
 
     private data class RecordingEntry(

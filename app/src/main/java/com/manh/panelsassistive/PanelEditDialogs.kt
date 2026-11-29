@@ -213,40 +213,12 @@ internal object PanelEditDialogs {
         val current = AppPrefs.panelMoveStep(context)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(10))
+            setPadding(context.dp(16), context.dp(10), context.dp(16), context.dp(14))
             background = panelBackground(context)
         }
         root.addView(dialogHeader(context, "Bước di chuyển") { dialog.dismiss() })
         val presets = listOf(0.5f, 1f, 1.5f)
-        val presetRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, context.dp(4), 0, context.dp(2))
-        }
-        presets.forEachIndexed { index, step ->
-            val button = actionButton(
-                context,
-                "x" + formatStep(step),
-                emphasized = kotlin.math.abs(step - current) < 0.001f
-            ) {
-                AppPrefs.setPanelMoveStep(context, step)
-                onStep(step)
-                dialog.dismiss()
-            }
-            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply {
-                if (index > 0) marginStart = context.dp(4)
-            })
-        }
-        root.addView(presetRow)
-        val customRow = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, context.dp(6), 0, 0)
-        }
-        customRow.addView(TextView(context).apply {
-            text = "x"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-        })
+        // Declared before the presets so their clicks can prefill the field.
         val input = EditText(context).apply {
             setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or
@@ -260,10 +232,48 @@ internal object PanelEditDialogs {
             background = panelBackground(context, 0x332D4052, 12)
             setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         }
-        customRow.addView(input, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply {
-            marginStart = context.dp(6)
-            marginEnd = context.dp(6)
+        val presetRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, context.dp(10), 0, 0)
+        }
+        val presetButtons = mutableListOf<TextView>()
+        fun highlightPresets(step: Float) {
+            presetButtons.forEachIndexed { index, button ->
+                button.background = panelBackground(
+                    context,
+                    if (kotlin.math.abs(presets[index] - step) < 0.001f) 0xBB2869A5.toInt()
+                    else 0x55364759
+                )
+            }
+        }
+        presets.forEachIndexed { index, step ->
+            // A preset only prefills the field; OK saves and closes.
+            val button = actionButton(context, "x" + formatStep(step)) {
+                input.setText(formatStep(step))
+                input.setSelection(input.text.length)
+                highlightPresets(step)
+            }
+            presetButtons.add(button)
+            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply {
+                if (index > 0) marginStart = context.dp(8)
+            })
+        }
+        highlightPresets(current)
+        root.addView(presetRow)
+        val customRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, context.dp(10), 0, 0)
+        }
+        customRow.addView(TextView(context).apply {
+            text = "x"
+            textSize = 14f
+            setTextColor(Color.WHITE)
         })
+        customRow.addView(input, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply {
+            marginStart = context.dp(8)
+        })
+        root.addView(customRow)
         fun applyCustom() {
             val parsed = input.text.toString().trim().replace(',', '.').toFloatOrNull()
             if (parsed == null || parsed < 0.1f || parsed > 5f) {
@@ -274,21 +284,22 @@ internal object PanelEditDialogs {
             onStep(parsed)
             dialog.dismiss()
         }
-        customRow.addView(actionButton(context, "OK", emphasized = true) { applyCustom() },
-            LinearLayout.LayoutParams(context.dp(54), context.dp(40)))
-        root.addView(customRow)
+        root.addView(
+            actionButton(context, "OK", emphasized = true) { applyCustom() },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.dp(44)).apply {
+                topMargin = context.dp(12)
+            }
+        )
         dialog.setContentView(root)
         dialog.setCancelable(true)
         configureDialog(dialog, context, focusable = true)
         dialog.show()
         val window = dialog.window ?: return
-        window.setLayout(context.dp(228), ViewGroup.LayoutParams.WRAP_CONTENT)
+        window.setLayout(context.dp(252), ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.decorView.post {
             val attributes = window.attributes
             attributes.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
-            // Compact sheet raised clear of the move pad underneath.
-            attributes.y = -(context.resources.displayMetrics.heightPixels * 0.2f).toInt()
             window.attributes = attributes
         }
     }

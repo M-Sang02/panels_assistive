@@ -1,7 +1,6 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -18,8 +17,6 @@ import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -28,7 +25,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -40,12 +36,14 @@ class WidgetPanelSettingsActivity : Activity() {
     private val pageColor = GlassUi.PAGE_COLOR
     private var landscape = false
     private lateinit var host: AppWidgetHost
-    private lateinit var panelPicker: Spinner
+    private lateinit var panelSelectorName: TextView
+    private lateinit var panelSelectorCaption: TextView
     private lateinit var previewGrid: FrameLayout
     private lateinit var previewCenterSurface: FrameLayout
     private lateinit var previewScroll: HorizontalScrollView
-    private var selectingPanel = false
     private enum class EditMode { NONE, ALL, MOVE, RESIZE, DELETE }
+    private var editMode = EditMode.NONE
+    private val editingPreview: Boolean
     private var editMode = EditMode.NONE
     private val editingPreview: Boolean
         get() = editMode != EditMode.NONE
@@ -316,21 +314,55 @@ class WidgetPanelSettingsActivity : Activity() {
         }
 
     private fun panelManagement(): LinearLayout = glassCard().apply {
-        panelPicker = Spinner(this@WidgetPanelSettingsActivity).apply {
-            setSelection(0)
-        }
-        addView(panelPicker)
+        panelSelectorName = text("", 15, foreground, true)
+        panelSelectorCaption = text("", 11, secondary).apply { setPadding(0, dp(3), 0, 0) }
         addView(LinearLayout(this@WidgetPanelSettingsActivity).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(panelIconAction("plus", R.string.add_panel, ::addPanel),
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
-            addView(panelIconAction("pencil", R.string.rename_panel, ::renamePanel),
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                    marginStart = dp(3)
-                    marginEnd = dp(3)
-                })
-            addView(panelIconAction("trash", R.string.delete_panel, ::deletePanel),
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) })
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GlassUi.fieldBackground(this@WidgetPanelSettingsActivity, 16)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showPanelPickerSheet() }
+            addView(GlassUi.iconTile(
+                this@WidgetPanelSettingsActivity,
+                "layout-grid",
+                sizeDp = 38,
+                glyphDp = 20
+            ))
+            addView(LinearLayout(this@WidgetPanelSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                addView(panelSelectorName)
+                addView(panelSelectorCaption)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(
+                LucideGlyphView(
+                    this@WidgetPanelSettingsActivity,
+                    "chevron-down",
+                    this@WidgetPanelSettingsActivity.foreground
+                ),
+                LinearLayout.LayoutParams(dp(18), dp(18))
+            )
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        addView(LinearLayout(this@WidgetPanelSettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+            val actions: List<Triple<String, Int, () -> Unit>> = listOf(
+                Triple("plus", R.string.add_panel, { addPanel() }),
+                Triple("pencil", R.string.rename_panel, { renamePanel() }),
+                Triple("copy", R.string.duplicate_panel, { duplicatePanel() }),
+                Triple("trash", R.string.delete_panel, { deletePanel() })
+            )
+            actions.forEachIndexed { index, (icon, description, action) ->
+                addView(panelIconAction(icon, description, action),
+                    LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                        if (index > 0) marginStart = dp(6)
+                    })
+            }
         })
     }
 
@@ -845,19 +877,83 @@ class WidgetPanelSettingsActivity : Activity() {
 
     private fun renderPanelPicker() {
         val pages = AppPrefs.panelPages(this, landscape)
-        val selectedId = AppPrefs.currentPanelId(this, landscape)
-        selectingPanel = true
-        panelPicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, pages.map { it.name })
-        panelPicker.setSelection(pages.indexOfFirst { it.id == selectedId }.coerceAtLeast(0))
-        panelPicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (selectingPanel) {
-                    selectingPanel = false
-                    return
-                }
-                AppPrefs.setCurrentPanel(this@WidgetPanelSettingsActivity, landscape, pages[position].id)
+        val page = selectedPage()
+        panelSelectorName.text = page.name
+        panelSelectorCaption.text = if (pages.size <= 1) {
+            "Bảng duy nhất · chạm để quản lý bảng"
+        } else {
+            "Bảng ${pages.indexOfFirst { it.id == page.id } + 1}/${pages.size} · chạm để chọn bảng"
+        }
+    }
+
+    /** Glass panel chooser: tap a row to edit it, "…" for rename / duplicate / delete. */
+    private fun showPanelPickerSheet() {
+        val sheet = GlassDialogs.sheet(
+            this,
+            "Chọn bảng",
+            "Chạm để chỉnh bảng đó · dấu … để đổi tên, nhân bản hoặc xoá."
+        )
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val pages = AppPrefs.panelPages(this, landscape)
+        val listHeight = minOf(dp(300), dp(58) * pages.size + dp(4))
+        sheet.content.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, listHeight))
+        pages.forEach { page ->
+            list.addView(panelPickerRow(page, sheet))
+        }
+        sheet.show()
+    }
+
+    private fun panelPickerRow(page: WidgetPanelPage, sheet: GlassDialogs.Sheet): LinearLayout {
+        val isCurrent = page.id == AppPrefs.currentPanelId(this, landscape)
+        val items = page.items.size
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(4), dp(6))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                AppPrefs.setCurrentPanel(this@WidgetPanelSettingsActivity, landscape, page.id)
+                sheet.dismiss()
                 render()
+            }
+            addView(GlassUi.iconTile(this@WidgetPanelSettingsActivity, "layout-grid", 34, 18))
+            addView(LinearLayout(this@WidgetPanelSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+                addView(text(
+                    page.name,
+                    14,
+                    if (isCurrent) GlassUi.ACCENT else foreground,
+                    true
+                ))
+                addView(text(
+                    if (items == 0) "Bảng trống" else "$items mục · ${page.columns} cột × ${page.rows} hàng",
+                    11,
+                    secondary
+                ).apply { setPadding(0, dp(2), 0, 0) })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(panelIconAction("more-vertical", R.string.panel_actions) {
+                sheet.dismiss()
+                showPanelRowActions(page)
+            }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }
+    }
+
+    private fun showPanelRowActions(page: WidgetPanelPage) {
+        val actions = listOf(
+            GlassDialogs.Item("rename", getString(R.string.rename_panel), "Đổi tên bảng", glyph = "pencil"),
+            GlassDialogs.Item("duplicate", getString(R.string.duplicate_panel), "Tạo một bản sao y hệt", glyph = "copy"),
+            GlassDialogs.Item("delete", getString(R.string.delete_panel), "Xoá bảng và các mục bên trong", glyph = "trash")
+        )
+        GlassDialogs.show(this, page.name, actions) { item ->
+            when (item.id) {
+                "rename" -> renamePanel(page.id)
+                "duplicate" -> duplicatePanel(page.id)
+                "delete" -> deletePanel(page.id)
             }
         }
     }
@@ -1328,31 +1424,54 @@ class WidgetPanelSettingsActivity : Activity() {
         FloatBallService.start(this, FloatBallService.ACTION_SHOW_POPUP, selectedPage().id)
     }
 
-    private fun renamePanel() {
-        editPanelName(R.string.rename_panel, selectedPage().name) { name ->
-            AppPrefs.updatePanel(this, landscape, selectedPage().copy(name = name))
+    private fun renamePanel(id: String = selectedPage().id) {
+        val page = AppPrefs.panelPages(this, landscape).firstOrNull { it.id == id } ?: return
+        editPanelName(page.name) { name ->
+            AppPrefs.updatePanel(this, landscape, page.copy(name = name))
             render()
         }
     }
 
-    private fun deletePanel() {
+    private fun duplicatePanel(id: String = selectedPage().id) {
+        val page = AppPrefs.panelPages(this, landscape).firstOrNull { it.id == id } ?: return
+        val copy = AppPrefs.duplicatePanel(this, landscape, page.id, copyName(page.name)) ?: return
+        AppPrefs.setCurrentPanel(this, landscape, copy.id)
+        render()
+        Toast.makeText(
+            this,
+            getString(R.string.panel_duplicated, copy.name),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun copyName(name: String): String {
+        val existing = AppPrefs.panelPages(this, landscape).map { it.name }.toSet()
+        var candidate = "$name (bản sao)"
+        var index = 2
+        while (candidate in existing) {
+            candidate = "$name (bản sao $index)"
+            index++
+        }
+        return candidate
+    }
+
+    private fun deletePanel(id: String = selectedPage().id) {
+        val page = AppPrefs.panelPages(this, landscape).firstOrNull { it.id == id } ?: return
         if (AppPrefs.panelPages(this, landscape).size <= 1) {
             Toast.makeText(this, R.string.keep_one_panel, Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.delete_panel)
-            .setMessage(getString(R.string.delete_panel_confirmation, selectedPage().name))
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.delete_panel) { _, _ ->
-                val page = selectedPage()
-                page.items.filter { it.type == PanelItemType.WIDGET }.forEach { item ->
-                    item.value.toIntOrNull()?.let { host.deleteAppWidgetId(it) }
-                }
-                AppPrefs.removePanel(this, landscape, page.id)
-                render()
+        GlassDialogs.confirm(
+            this,
+            getString(R.string.delete_panel),
+            getString(R.string.delete_panel_confirmation, page.name)
+        ) {
+            page.items.filter { it.type == PanelItemType.WIDGET }.forEach { item ->
+                item.value.toIntOrNull()?.let { host.deleteAppWidgetId(it) }
             }
-            .show()
+            AppPrefs.removePanel(this, landscape, page.id)
+            render()
+        }
     }
 
     private fun addPanel() {
@@ -1447,20 +1566,37 @@ class WidgetPanelSettingsActivity : Activity() {
         sheet.show()
     }
 
-    private fun editPanelName(title: Int, initial: String = "", onSave: (String) -> Unit) {
+    private fun editPanelName(initial: String, onSave: (String) -> Unit) {
+        val sheet = GlassDialogs.sheet(
+            this,
+            getString(R.string.rename_panel),
+            "Đặt tên mới cho bảng đang chọn."
+        )
         val input = EditText(this).apply {
             setText(initial)
+            setSelection(initial.length)
+            setSingleLine(true)
             hint = getString(R.string.panel_name_hint)
+            setHintTextColor(secondary)
+            setTextColor(foreground)
+            textSize = 15f
+            background = GlassUi.fieldBackground(this@WidgetPanelSettingsActivity, 14)
+            setPadding(dp(14), 0, dp(14), 0)
         }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                val name = input.text.toString().trim()
-                if (name.isNotBlank()) onSave(name)
+        sheet.content.addView(input, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(50)
+        ))
+        sheet.content.addView(GlassUi.actionButton(this, "Lưu", prominent = true) {
+            val name = input.text.toString().trim()
+            if (name.isBlank()) {
+                input.error = getString(R.string.panel_name_required)
+                return@actionButton
             }
-            .show()
+            sheet.dismiss()
+            onSave(name)
+        })
+        sheet.show()
     }
 
     private fun selectedPage(): WidgetPanelPage {
