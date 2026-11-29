@@ -70,8 +70,12 @@ object GlassDialogs {
     ): Sheet = build(context, title, subtitle, Dialog(context), cancelLabel)
 
     /** Sheet hosted by a floating-panel overlay window instead of an activity. */
-    fun sheetOverlay(context: Context, title: String, subtitle: String? = null): Sheet =
-        build(context, title, subtitle, Dialog(context, R.style.GlassOverlayDialog), "Huỷ")
+    fun sheetOverlay(
+        context: Context,
+        title: String,
+        subtitle: String? = null,
+        cancelLabel: String? = "Huỷ"
+    ): Sheet = build(context, title, subtitle, Dialog(context, R.style.GlassOverlayDialog), cancelLabel)
 
     private fun build(
         activity: Context,

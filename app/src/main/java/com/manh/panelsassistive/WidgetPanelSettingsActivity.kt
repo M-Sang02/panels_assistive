@@ -44,8 +44,6 @@ class WidgetPanelSettingsActivity : Activity() {
     private enum class EditMode { NONE, ALL, MOVE, RESIZE, DELETE }
     private var editMode = EditMode.NONE
     private val editingPreview: Boolean
-    private var editMode = EditMode.NONE
-    private val editingPreview: Boolean
         get() = editMode != EditMode.NONE
     private var refreshEditorButtons: (() -> Unit)? = null
     private var previewHostListening = false
@@ -314,7 +312,7 @@ class WidgetPanelSettingsActivity : Activity() {
         }
 
     private fun panelManagement(): LinearLayout = glassCard().apply {
-        panelSelectorName = text("", 15, foreground, true)
+        panelSelectorName = text("", 15, this@WidgetPanelSettingsActivity.foreground, true)
         panelSelectorCaption = text("", 11, secondary).apply { setPadding(0, dp(3), 0, 0) }
         addView(LinearLayout(this@WidgetPanelSettingsActivity).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -927,7 +925,8 @@ class WidgetPanelSettingsActivity : Activity() {
                 addView(text(
                     page.name,
                     14,
-                    if (isCurrent) GlassUi.ACCENT else foreground,
+                    if (isCurrent) GlassUi.ACCENT
+                    else this@WidgetPanelSettingsActivity.foreground,
                     true
                 ))
                 addView(text(
@@ -1578,7 +1577,7 @@ class WidgetPanelSettingsActivity : Activity() {
             setSingleLine(true)
             hint = getString(R.string.panel_name_hint)
             setHintTextColor(secondary)
-            setTextColor(foreground)
+            setTextColor(this@WidgetPanelSettingsActivity.foreground)
             textSize = 15f
             background = GlassUi.fieldBackground(this@WidgetPanelSettingsActivity, 14)
             setPadding(dp(14), 0, dp(14), 0)

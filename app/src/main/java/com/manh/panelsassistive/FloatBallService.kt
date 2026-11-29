@@ -1442,8 +1442,9 @@ class FloatBallService : Service() {
                 rowShortcuts.forEach { (_, shortcut) ->
                     val cell = FrameLayout(this).apply {
                         background = sliderTileBackground()
+                        val panelItem = PanelItem(shortcut.type, shortcut.value, shortcut.label)
                         val shortcutView = createPanelShortcut(
-                            PanelItem(shortcut.type, shortcut.value, shortcut.label),
+                            panelItem,
                             tileWidthDp = 44,
                             tileHeightDp = 44
                         )
@@ -1454,7 +1455,7 @@ class FloatBallService : Service() {
                         // Expansion taps follow the auto-close preference; the
                         // block below replaces the panel-shortcut default tap.
                         shortcutView.setOnClickListener {
-                            launchExpansionShortcut(shortcut)
+                            launchExpansionShortcut(panelItem)
                         }
                         // Long press forces a freeform window; removing shortcuts
                         // stays in Cài đặt → Bảng mở rộng.
