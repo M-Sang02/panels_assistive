@@ -868,8 +868,11 @@ class WidgetPanelSettingsActivity : Activity() {
         val page = selectedPage()
         updatePreviewBackground()
         val columns = page.columns.coerceIn(2, 20)
-        val rows = maxOf(page.rows, page.items.maxOfOrNull {
-            (it.position.coerceAtLeast(0) / columns) + it.occupiedRows
+        val showLabels = AppPrefs.showPanelLabels(this)
+        val rows = maxOf(page.rows, page.items.maxOfOrNull { item ->
+            (item.position.coerceAtLeast(0) / columns) +
+                ceil(item.offsetY.coerceIn(0f, 0.95f) + item.spanY).toInt() +
+                AppPrefs.labelRows(this, item.type)
         } ?: 1).coerceIn(1, 30)
         val grid = GridLayout(this).apply {
             columnCount = columns
@@ -892,12 +895,24 @@ class WidgetPanelSettingsActivity : Activity() {
             val row = position / columns
             val column = position % columns
             if (row >= rows) return@forEach
-            val spanX = item.spanX.coerceIn(1f, (columns - column).toFloat())
-            val spanY = item.spanY.coerceIn(1f, (rows - row).toFloat())
+            val offsetX = item.offsetX.coerceIn(0f, 0.95f)
+            val offsetY = item.offsetY.coerceIn(0f, 0.95f)
+            val labelRows = AppPrefs.labelRows(this, item.type)
+            val spanX = item.spanX.coerceIn(
+                1f,
+                (columns - column - offsetX).coerceAtLeast(1f)
+            )
+            val spanY = item.spanY.coerceIn(
+                1f,
+                (rows - row - offsetY - labelRows).coerceAtLeast(1f)
+            )
             // Fractional sizes draw exactly but reserve whole cells for the grid
-            // so neighbouring tiles keep clear of the half cell.
-            val occupiedX = ceil(spanX).toInt().coerceAtLeast(1)
-            val occupiedY = ceil(spanY).toInt().coerceAtLeast(1)
+            // so neighbouring tiles keep clear of the half cell. The name row
+            // below the icon is reserved the same way.
+            val occupiedX = ceil(offsetX + spanX).toInt().coerceAtLeast(1)
+                .coerceAtMost(columns - column)
+            val occupiedY = (ceil(offsetY + spanY).toInt().coerceAtLeast(1) + labelRows)
+                .coerceAtMost(rows - row)
             for (dy in 0 until occupiedY) {
                 for (dx in 0 until occupiedX) {
                     occupied.add((row + dy) * columns + column + dx)
@@ -907,6 +922,8 @@ class WidgetPanelSettingsActivity : Activity() {
             // The holder reserves the full (ceil) slot; the tile is drawn at the
             // exact fractional size at the top-start so the half cell stays clear.
             val holder = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
                 addView(tile, FrameLayout.LayoutParams(
                     PanelViewportMetrics.spanPx(
                         this@WidgetPanelSettingsActivity, page.cellWidthDp, spanX
@@ -914,7 +931,40 @@ class WidgetPanelSettingsActivity : Activity() {
                     PanelViewportMetrics.spanPx(
                         this@WidgetPanelSettingsActivity, page.rowHeightDp, spanY
                     )
-                ))
+                ).apply {
+                    leftMargin = PanelViewportMetrics.shiftPx(
+                        this@WidgetPanelSettingsActivity, page.cellWidthDp, offsetX
+                    )
+                    topMargin = PanelViewportMetrics.shiftPx(
+                        this@WidgetPanelSettingsActivity, page.rowHeightDp, offsetY
+                    )
+                })
+                if (labelRows > 0 && showLabels) {
+                    addView(
+                        PanelEditDialogs.panelLabelView(
+                            this@WidgetPanelSettingsActivity,
+                            item.label
+                        ),
+                        FrameLayout.LayoutParams(
+                            PanelViewportMetrics.spanPx(
+                                this@WidgetPanelSettingsActivity, page.cellWidthDp, spanX
+                            ),
+                            PanelViewportMetrics.sizePx(
+                                this@WidgetPanelSettingsActivity,
+                                page.rowHeightDp / 2
+                            )
+                        ).apply {
+                            leftMargin = PanelViewportMetrics.shiftPx(
+                                this@WidgetPanelSettingsActivity, page.cellWidthDp, offsetX
+                            )
+                            topMargin = PanelViewportMetrics.shiftPx(
+                                this@WidgetPanelSettingsActivity, page.rowHeightDp, offsetY
+                            ) + PanelViewportMetrics.spanPx(
+                                this@WidgetPanelSettingsActivity, page.rowHeightDp, spanY
+                            )
+                        }
+                    )
+                }
             }
             val params = GridLayout.LayoutParams(
                 GridLayout.spec(row, occupiedY),
@@ -1083,17 +1133,6 @@ class WidgetPanelSettingsActivity : Activity() {
                 }
                 cell.addView(icon)
             }
-            if (AppPrefs.showPanelLabels(this)) {
-                cell.addView(text(item.label, 11, this@WidgetPanelSettingsActivity.foreground).apply {
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    gravity = Gravity.CENTER
-                    setPadding(dp(2), dp(4), dp(2), 0)
-                }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ))
-            }
             tile.addView(cell, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -1172,17 +1211,28 @@ class WidgetPanelSettingsActivity : Activity() {
             (page.columns - column).coerceAtLeast(1)
         ) { spanX, spanY ->
             val row = current.position.coerceAtLeast(0) / page.columns
-            val occupiedX = ceil(spanX).toInt().coerceAtLeast(1)
-            val occupiedY = ceil(spanY).toInt().coerceAtLeast(1)
+            val targetLeft = kotlin.math.floor(column + current.offsetX).toInt()
+            val targetRight = ceil(column + current.offsetX + spanX - 0.001f).toInt()
+            val targetTop = kotlin.math.floor(row + current.offsetY).toInt()
+            val targetBottom =
+                ceil(row + current.offsetY + spanY - 0.001f).toInt() +
+                    AppPrefs.labelRows(this, current.type)
             val overlaps = !AppPrefs.panelFreeMode(this) && page.items.any { other ->
                 if (other.id == current.id) return@any false
                 val otherPosition = other.position.coerceAtLeast(0)
                 val otherColumn = otherPosition % page.columns
                 val otherRow = otherPosition / page.columns
-                column < otherColumn + other.occupiedColumns &&
-                    column + occupiedX > otherColumn &&
-                    row < otherRow + other.occupiedRows &&
-                    row + occupiedY > otherRow
+                val otherLeft = kotlin.math.floor(otherColumn + other.offsetX).toInt()
+                val otherRight =
+                    ceil(otherColumn + other.offsetX + other.spanX - 0.001f).toInt()
+                val otherTop = kotlin.math.floor(otherRow + other.offsetY).toInt()
+                val otherBottom =
+                    ceil(otherRow + other.offsetY + other.spanY - 0.001f).toInt() +
+                        AppPrefs.labelRows(this, other.type)
+                targetLeft < otherRight &&
+                    targetRight > otherLeft &&
+                    targetTop < otherBottom &&
+                    targetBottom > otherTop
             }
             if (overlaps) return@showSize false
             val items = page.items.map {
@@ -1194,39 +1244,13 @@ class WidgetPanelSettingsActivity : Activity() {
         }
     }
 
-    private fun movePreviewItemBy(item: PanelItem, dx: Int, dy: Int) {
-        val page = selectedPage()
-        val current = page.items.firstOrNull { it.id == item.id } ?: return
-        val columns = page.columns.coerceAtLeast(1)
-        val source = current.position.coerceAtLeast(0)
-        val sourceColumn = source % columns
-        val sourceRow = source / columns
-        val occupiedX = ceil(current.spanX).toInt().coerceAtLeast(1)
-        val occupiedY = ceil(current.spanY).toInt().coerceAtLeast(1)
-        val targetColumn = (sourceColumn + dx).coerceIn(0, (columns - occupiedX).coerceAtLeast(0))
-        val maxRows = maxOf(page.rows, AppPrefs.maxGridRows(landscape))
-        val targetRow = (sourceRow + dy).coerceIn(0, (maxRows - occupiedY).coerceAtLeast(0))
-        val destination = targetRow * columns + targetColumn
-        if (destination == source) return
-        val overlaps = !AppPrefs.panelFreeMode(this) && page.items.any { other ->
-            if (other.id == current.id) return@any false
-            val otherPosition = other.position.coerceAtLeast(0)
-            val otherColumn = otherPosition % columns
-            val otherRow = otherPosition / columns
-            targetColumn < otherColumn + other.occupiedColumns &&
-                targetColumn + occupiedX > otherColumn &&
-                targetRow < otherRow + other.occupiedRows &&
-                targetRow + occupiedY > otherRow
+    private fun movePreviewItemBy(item: PanelItem, dx: Float, dy: Float) {
+        when (AppPrefs.movePanelItem(this, landscape, selectedPage().id, item.id, dx, dy)) {
+            PanelMoveResult.MOVED -> renderPreview()
+            PanelMoveResult.BLOCKED ->
+                Toast.makeText(this, R.string.panel_move_blocked, Toast.LENGTH_SHORT).show()
+            PanelMoveResult.UNCHANGED -> Unit
         }
-        if (overlaps) {
-            Toast.makeText(this, R.string.panel_move_blocked, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val items = page.items.map {
-            if (it.id == current.id) it.copy(position = destination) else it
-        }
-        AppPrefs.updatePanel(this, landscape, page.copy(items = items))
-        renderPreview()
     }
 
     private fun removeItem(item: PanelItem) {
@@ -1256,7 +1280,8 @@ class WidgetPanelSettingsActivity : Activity() {
             val position = item.position.coerceAtLeast(0)
             val row = position / page.columns
             val column = position % page.columns
-            (0 until item.occupiedRows.coerceAtMost(10)).flatMap { dy ->
+            val nameRow = AppPrefs.labelRows(this, item.type)
+            (0 until (item.occupiedRows + nameRow).coerceAtMost(10)).flatMap { dy ->
                 (0 until item.occupiedColumns.coerceAtMost(page.columns - column)).map { dx ->
                     (row + dy) * page.columns + column + dx
                 }

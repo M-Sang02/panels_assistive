@@ -11,7 +11,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
@@ -49,6 +53,7 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 data class PanelItem(
@@ -60,7 +65,11 @@ data class PanelItem(
     val spanX: Float = 1f,
     /** Row span; fractional values (3.5) are allowed and drawn exactly. */
     val spanY: Float = 1f,
-    val instanceId: String = "$type:$value:${UUID.randomUUID()}"
+    val instanceId: String = "$type:$value:${UUID.randomUUID()}",
+    /** Fraction (0..1) of a cell the tile is shifted right, set by half-cell moves. */
+    val offsetX: Float = 0f,
+    /** Fraction (0..1) of a row the tile is shifted down. */
+    val offsetY: Float = 0f
 ) {
     val id: String get() = instanceId
 
@@ -72,6 +81,8 @@ data class PanelItem(
     val occupiedColumns: Int get() = ceil(spanX).toInt().coerceAtLeast(1)
     val occupiedRows: Int get() = ceil(spanY).toInt().coerceAtLeast(1)
 }
+
+enum class PanelMoveResult { MOVED, BLOCKED, UNCHANGED }
 
 data class ExpansionShortcut(
     val type: String,
@@ -172,6 +183,12 @@ internal object PanelViewportMetrics {
             .coerceAtLeast(1)
     }
 
+    /** Distance between a cell edge and a fractional position inside the grid. */
+    fun shiftPx(context: Context, sizeDp: Int, fraction: Float): Int =
+        ((sizePx(context, sizeDp) + gapPx(context)).toFloat() * fraction)
+            .roundToInt()
+            .coerceAtLeast(0)
+
     /**
      * The spanned slot width converted back to dp with the same rounding used
      * to build the view. RemoteViews sizes are compared against this value, so
@@ -255,6 +272,7 @@ object AppPrefs {
     private const val KEY_EXPANSION_SLIDERS = "expansion_sliders"
     private const val KEY_EXPANSION_RINGER = "expansion_ringer_modes"
     private const val KEY_PANEL_LABELS = "panel_labels"
+    private const val KEY_PANEL_MOVE_STEP = "panel_move_step"
     private const val KEY_CLOSE_PANEL_AFTER_TAP = "close_panel_after_tap"
     private const val KEY_FLOAT_BALL_ICON_URI = "float_ball_icon_uri"
     private const val KEY_FLOAT_BALL_ICON_MODE = "float_ball_icon_mode"
@@ -1113,7 +1131,11 @@ object AppPrefs {
                                     jsonItem.optString(
                                         "id",
                                         "${jsonItem.optString("type")}:${jsonItem.optString("value")}:$itemIndex"
-                                    )
+                                    ),
+                                    jsonItem.optDouble("offsetX", 0.0).toFloat()
+                                        .coerceIn(0f, 0.95f),
+                                    jsonItem.optDouble("offsetY", 0.0).toFloat()
+                                        .coerceIn(0f, 0.95f)
                                 )
                             )
                         }
@@ -1189,6 +1211,8 @@ object AppPrefs {
                         .put("position", item.position)
                         .put("spanX", item.spanX.coerceIn(1f, 20f).toDouble())
                         .put("spanY", item.spanY.coerceIn(1f, 10f).toDouble())
+                        .put("offsetX", item.offsetX.coerceIn(0f, 0.95f).toDouble())
+                        .put("offsetY", item.offsetY.coerceIn(0f, 0.95f).toDouble())
                         .put("id", item.id)
                 )
             }
@@ -1346,18 +1370,20 @@ object AppPrefs {
             val start = existing.position.coerceAtLeast(0)
             val row = start / columns
             val column = start % columns
-            (0 until existing.occupiedRows.coerceAtMost(maxRows)).flatMap { dy ->
+            val nameRow = labelRows(context, existing.type)
+            (0 until (existing.occupiedRows + nameRow).coerceAtMost(maxRows)).flatMap { dy ->
                 (0 until existing.occupiedColumns.coerceAtMost(columns - column)).map { dx ->
                     (row + dy) * columns + column + dx
                 }
             }
         }.toSet()
         val startPosition = item.position.coerceAtLeast(0)
+        val newNameRow = labelRows(context, item.type)
         fun fits(position: Int): Boolean {
             val column = position % columns
             val spanColumns = item.occupiedColumns.coerceAtMost(columns - column)
             val row = position / columns
-            return (0 until item.occupiedRows.coerceAtMost(maxRows)).all { dy ->
+            return (0 until (item.occupiedRows + newNameRow).coerceAtMost(maxRows)).all { dy ->
                 (0 until spanColumns).all { dx -> (row + dy) * columns + column + dx !in occupied }
             }
         }
@@ -1603,6 +1629,87 @@ object AppPrefs {
 
     fun setShowPanelLabels(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_PANEL_LABELS, enabled).apply()
+    }
+
+    /** One grid row under the icon holds the name; widgets keep their own content. */
+    fun labelRows(context: Context, type: String): Int =
+        if (showPanelLabels(context) && type != PanelItemType.WIDGET) 1 else 0
+
+    /** Step of the move dialog's arrows, in cells (0.5 = half a cell). */
+    fun panelMoveStep(context: Context): Float =
+        store(context).getFloat(KEY_PANEL_MOVE_STEP, 1f).coerceIn(0.1f, 5f)
+
+    fun setPanelMoveStep(context: Context, step: Float) {
+        store(context).edit().putFloat(KEY_PANEL_MOVE_STEP, step.coerceIn(0.1f, 5f)).apply()
+    }
+
+    /**
+     * Moves one panel item by a fractional number of cells, keeping the
+     * fractional part as an offset so half-cell positions survive a reload.
+     */
+    fun movePanelItem(
+        context: Context,
+        landscape: Boolean,
+        panelId: String,
+        itemId: String,
+        dx: Float,
+        dy: Float
+    ): PanelMoveResult {
+        val pages = panelPages(context, landscape)
+        val page = pages.firstOrNull { it.id == panelId } ?: return PanelMoveResult.UNCHANGED
+        val current = page.items.firstOrNull { it.id == itemId } ?: return PanelMoveResult.UNCHANGED
+        val columns = page.columns.coerceIn(1, maxGridColumns(landscape))
+        val maxRows = maxOf(page.rows, maxGridRows(landscape))
+        val baseColumn = current.position.coerceAtLeast(0) % columns
+        val baseRow = current.position.coerceAtLeast(0) / columns
+        val labelRow = labelRows(context, current.type)
+        fun snap(value: Float) = (value * 100f).roundToInt() / 100f
+        val startX = baseColumn + current.offsetX
+        val startY = baseRow + current.offsetY
+        var originX = snap(startX + dx)
+            .coerceIn(0f, (columns - current.spanX).coerceAtLeast(0f))
+        var originY = snap(startY + dy)
+            .coerceIn(0f, (maxRows - current.spanY - labelRow).coerceAtLeast(0f))
+        if (originX == snap(startX) && originY == snap(startY)) {
+            return PanelMoveResult.UNCHANGED
+        }
+        val targetColumn = floor(originX).toInt().coerceIn(0, columns - 1)
+        val targetRow = floor(originY).toInt().coerceAtLeast(0)
+        originX = targetColumn + snap(originX - targetColumn)
+        originY = targetRow + snap(originY - targetRow)
+        fun upper(value: Float) = ceil((value - 0.001f)).toInt()
+        if (!panelFreeMode(context)) {
+            val left = floor(originX).toInt()
+            val right = upper(originX + current.spanX)
+            val top = targetRow
+            val bottom = upper(originY + current.spanY) + labelRow
+            val collides = page.items.any { other ->
+                if (other.id == current.id) return@any false
+                val otherOriginX = other.position.coerceAtLeast(0) % columns + other.offsetX
+                val otherOriginY = other.position.coerceAtLeast(0) / columns + other.offsetY
+                val otherRight = upper(otherOriginX + other.spanX)
+                val otherBottom = upper(otherOriginY + other.spanY) +
+                    labelRows(context, other.type)
+                left < otherRight &&
+                    right > floor(otherOriginX).toInt() &&
+                    top < otherBottom &&
+                    bottom > floor(otherOriginY).toInt()
+            }
+            if (collides) return PanelMoveResult.BLOCKED
+        }
+        val updated = page.copy(items = page.items.map {
+            if (it.id == current.id) {
+                it.copy(
+                    position = targetRow * columns + targetColumn,
+                    offsetX = snap(originX - targetColumn),
+                    offsetY = snap(originY - targetRow)
+                )
+            } else {
+                it
+            }
+        })
+        updatePanel(context, landscape, updated)
+        return PanelMoveResult.MOVED
     }
 
     fun closePanelAfterTap(context: Context) =
@@ -3006,19 +3113,33 @@ object LauncherShortcut {
 
     fun isLauncherShortcut(value: String?): Boolean = value?.startsWith(PREFIX) == true
 
-    fun encode(packageName: String, shortcutId: String): String =
-        PREFIX + Uri.encode(packageName) + "/" + Uri.encode(shortcutId)
+    fun encode(packageName: String, shortcutId: String, intentValue: String? = null): String {
+        val base = PREFIX + Uri.encode(packageName) + "/" + Uri.encode(shortcutId)
+        if (intentValue.isNullOrEmpty()) return base
+        return base + "#" + Uri.encode(intentValue)
+    }
 
-    fun decode(value: String): Pair<String, String>? {
+    fun decode(value: String): Pair<String, String>? = parts(value)?.let { it.first to it.second }
+
+    private fun parts(value: String): Triple<String, String, String?>? {
         if (!isLauncherShortcut(value)) return null
-        val rest = value.substring(PREFIX.length)
+        var rest = value.substring(PREFIX.length)
+        var intent: String? = null
+        val hash = rest.indexOf('#')
+        if (hash >= 0) {
+            intent = Uri.decode(rest.substring(hash + 1)).ifEmpty { null }
+            rest = rest.substring(0, hash)
+        }
         val slash = rest.indexOf('/')
         if (slash <= 0) return null
         val packageName = Uri.decode(rest.substring(0, slash))
         val shortcutId = Uri.decode(rest.substring(slash + 1))
         if (packageName.isEmpty() || shortcutId.isEmpty()) return null
-        return packageName to shortcutId
+        return Triple(packageName, shortcutId, intent)
     }
+
+    /** Intent captured while the shortcut was listed, if the ROM leaked it. */
+    fun storedIntent(value: String): String? = parts(value)?.third
 
     private fun launcherApps(context: Context): LauncherApps? =
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) null
@@ -3031,9 +3152,30 @@ object LauncherShortcut {
 
     fun launch(context: Context, value: String): Boolean {
         val (packageName, shortcutId) = decode(value) ?: return false
-        val service = launcherApps(context) ?: return false
+        val service = launcherApps(context)
+        val user = Process.myUserHandle()
+        if (service != null) {
+            val started = runCatching {
+                service.startShortcut(packageName, shortcutId, null, null, user)
+                true
+            }.getOrDefault(false)
+            if (started) return true
+            // ROMs that throw from startShortcut (shortcuts with private extras,
+            // e.g. VSTools' PI config) usually still honour the pending intent.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val delivered = runCatching {
+                    val pending = service.getShortcutIntent(packageName, shortcutId, null, user)
+                    pending?.send()
+                    pending != null
+                }.getOrDefault(false)
+                if (delivered) return true
+            }
+        }
+        // Last resort: the intent captured when the shortcut was listed.
+        val stored = storedIntent(value) ?: return false
         return runCatching {
-            service.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+            val intent = Intent.parseUri(stored, 0).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
             true
         }.getOrDefault(false)
     }
@@ -3054,21 +3196,121 @@ object LauncherShortcut {
         }.getOrNull() ?: emptyList()
     }
 
-    /** Launcher shortcuts borrow their app icon for panels and previews. */
-    fun icon(context: Context, value: String): Drawable? {
-        val packageName = decode(value)?.first ?: return null
+    /**
+     * A host query only returns this app's own shortcuts on most ROMs, so the
+     * picker also asks package by package. Denied packages simply answer null.
+     */
+    fun queryPackage(context: Context, packageName: String): List<ShortcutInfo> {
+        if (!hasAccess(context)) return emptyList()
+        val service = launcherApps(context) ?: return emptyList()
+        val query = LauncherApps.ShortcutQuery().apply {
+            setPackage(packageName)
+            setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+            )
+        }
         return runCatching {
-            context.packageManager.getApplicationIcon(packageName)
-        }.getOrNull()
+            service.getShortcuts(query, Process.myUserHandle())
+        }.getOrNull() ?: emptyList()
     }
 
-    /** Icon of any stored shortcut value: intent URI or launcher shortcut. */
-    fun shortcutIcon(context: Context, value: String): Drawable? {
-        if (isLauncherShortcut(value)) return icon(context, value)
+    private val infoCache = HashMap<String, List<ShortcutInfo>>()
+    private val bitmapCache = HashMap<String, Bitmap>()
+
+    @Synchronized
+    private fun shortcutsOf(context: Context, packageName: String): List<ShortcutInfo> =
+        infoCache.getOrPut(packageName) { queryPackage(context, packageName) }
+
+    private fun findInfo(context: Context, packageName: String, shortcutId: String): ShortcutInfo? =
+        shortcutsOf(context, packageName).firstOrNull { it.id == shortcutId }
+
+    /**
+     * The shortcut's own artwork with the app icon shrunk into the bottom
+     * right corner. The badge follows the active icon pack like every other
+     * app icon in the app; without artwork the plain app icon is returned.
+     */
+    @Synchronized
+    fun shortcutIcon(context: Context, value: String, sizePx: Int = 128): Drawable? {
+        val size = sizePx.coerceIn(32, 512)
+        if (isLauncherShortcut(value)) {
+            val (packageName, shortcutId) = decode(value) ?: return null
+            val appIcon = runCatching {
+                context.packageManager.getApplicationIcon(packageName)
+            }.getOrNull()
+            val key = "shortcut|$packageName|$shortcutId|$size|" +
+                AppPrefs.iconPackPackage(context) + "|" + AppPrefs.iconPackEnabled(context)
+            bitmapCache[key]?.let { return BitmapDrawable(context.resources, it) }
+            val info = findInfo(context, packageName, shortcutId)
+            val artwork = info?.let {
+                runCatching {
+                    launcherApps(context)?.getShortcutIconDrawable(
+                        it,
+                        context.resources.displayMetrics.densityDpi
+                    )
+                }.getOrNull()
+            }
+            if (artwork == null || appIcon == null) return artwork ?: appIcon
+            val badged = badged(context, artwork, appIcon, packageName, size)
+            bitmapCache[key] = badged
+            return BitmapDrawable(context.resources, badged)
+        }
         return runCatching {
             Intent.parseUri(value, 0).resolveActivity(context.packageManager)
                 ?.let { context.packageManager.getActivityIcon(it) }
         }.getOrNull()
+    }
+
+    private fun badged(
+        context: Context,
+        artwork: Drawable,
+        appIcon: Drawable,
+        packageName: String,
+        size: Int
+    ): Bitmap {
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val inset = (size * 0.04f).toInt()
+        artwork.setBounds(inset, inset, size - inset, size - inset)
+        artwork.draw(canvas)
+        val badge = (size * 0.46f).toInt().coerceAtLeast(12)
+        val center = size - badge / 2f
+        canvas.drawCircle(
+            center,
+            center,
+            badge / 2f + size * 0.02f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        )
+        val packed = IconPacks.resolve(
+            context,
+            PanelItemType.APP,
+            appComponent(context, packageName),
+            appIcon,
+            badge
+        ) ?: appIcon
+        val inner = (badge * 0.84f).toInt()
+        val start = size - badge + (badge - inner) / 2
+        packed.setBounds(start, start, start + inner, start + inner)
+        packed.draw(canvas)
+        return out
+    }
+
+    private fun appComponent(context: Context, packageName: String): String {
+        runCatching { context.packageManager.getLaunchIntentForPackage(packageName) }
+            .getOrNull()?.component?.let { return it.flattenToString() }
+        return runCatching {
+            context.packageManager
+                .queryIntentActivities(
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(packageName),
+                    0
+                )
+                .firstOrNull()
+                ?.activityInfo
+                ?.let { ComponentName(it.packageName, it.name).flattenToString() }
+        }.getOrNull() ?: packageName
     }
 }
 

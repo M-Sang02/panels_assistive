@@ -144,7 +144,8 @@ class GestureSettingsActivity : Activity() {
         val sheet = GlassDialogs.sheet(
             this,
             "Cử chỉ chạm tuỳ chỉnh",
-            "Nhập số lần chạm (từ 4 đến 9) rồi xác nhận để chọn thao tác."
+            "Nhập số lần chạm (từ 4 đến 9) rồi xác nhận để chọn thao tác.",
+            cancelLabel = null
         )
         val countField = EditText(this).apply {
             background = GlassUi.fieldBackground(this@GestureSettingsActivity, 14)
@@ -161,33 +162,41 @@ class GestureSettingsActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(8) })
-        sheet.content.addView(TextView(this).apply {
-            text = "Xác nhận"
-            textSize = 15f
-            setTextColor(GlassUi.ACCENT)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(14), 0, dp(8))
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val count = countField.text.toString().toIntOrNull()
-                when {
-                    count == null || count !in 4..9 -> Toast.makeText(
-                        this@GestureSettingsActivity,
-                        "Nhập số lần chạm từ 4 đến 9",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    count in existing -> Toast.makeText(
-                        this@GestureSettingsActivity,
-                        "Cử chỉ này đã tồn tại",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    else -> {
-                        sheet.dismiss()
-                        pickTapGestureAction(count)
-                    }
+        fun confirm() {
+            val count = countField.text.toString().toIntOrNull()
+            when {
+                count == null || count !in 4..9 -> Toast.makeText(
+                    this,
+                    "Nhập số lần chạm từ 4 đến 9",
+                    Toast.LENGTH_SHORT
+                ).show()
+                count in existing -> Toast.makeText(
+                    this,
+                    "Cử chỉ này đã tồn tại",
+                    Toast.LENGTH_SHORT
+                ).show()
+                else -> {
+                    sheet.dismiss()
+                    pickTapGestureAction(count)
                 }
             }
+        }
+        sheet.content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(10))
+            addView(
+                GlassDialogs.roundButton(this@GestureSettingsActivity, "x", prominent = false) {
+                    sheet.dismiss()
+                },
+                LinearLayout.LayoutParams(0, dp(52), 1f)
+            )
+            addView(
+                GlassDialogs.roundButton(this@GestureSettingsActivity, "check", prominent = true) {
+                    confirm()
+                },
+                LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(10) }
+            )
         })
         sheet.show()
     }
@@ -198,6 +207,11 @@ class GestureSettingsActivity : Activity() {
             includeAssistant = true,
             pickerTarget = WidgetPickerActivity.ACTION_PICKER_TAP_PREFIX + count
         ) { choice ->
+            if (choice.id == ActionDispatcher.NONE) {
+                AppPrefs.removeTapGesture(this, count)
+                render()
+                return@showActionPicker
+            }
             AppPrefs.setTapGesture(this, count, choice.id)
             if (choice.id == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
             render()

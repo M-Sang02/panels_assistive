@@ -8,9 +8,11 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.content.pm.ShortcutInfo
 import android.content.res.Resources
 import android.content.res.XmlResourceParser
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -768,10 +770,16 @@ class WidgetPickerActivity : Activity() {
                     id = index.toString(),
                     label = shortcut.label,
                     caption = shortcut.appLabel,
-                    iconPackage = shortcut.packageName
+                    iconPackage = shortcut.packageName,
+                    iconDrawable = shortcut.icon
                 )
             },
-            getString(R.string.app_shortcuts_hint)
+            if (LauncherShortcut.hasAccess(this)) {
+                getString(R.string.app_shortcuts_hint)
+            } else {
+                getString(R.string.app_shortcuts_hint) +
+                    " · Đặt Panels làm trợ lý số để thấy thêm lối tắt động"
+            }
         ) { picked ->
             val shortcut = picked.id.toIntOrNull()?.let { shortcuts.getOrNull(it) } ?: return@show
             val saved = when {
@@ -798,26 +806,38 @@ class WidgetPickerActivity : Activity() {
             val key = shortcut.packageName.lowercase() + "/" + shortcut.label.lowercase()
             if (seenLabels.add(key)) shortcuts += shortcut
         }
-        LauncherShortcut.queryAll(this).forEach { info ->
-            val packageName = info.`package` ?: return@forEach
-            if (packageName == this.packageName) return@forEach
-            val shortcutId = info.id ?: return@forEach
+        fun addHosted(info: ShortcutInfo) {
+            val packageName = info.`package` ?: return
+            if (packageName == this.packageName) return
+            val shortcutId = info.id ?: return
             val label = (info.shortLabel ?: info.longLabel)?.toString()?.trim().orEmpty()
-            if (label.isEmpty()) return@forEach
+            if (label.isEmpty()) return
+            val uri = LauncherShortcut.encode(packageName, shortcutId, info.intent?.toUri(0))
             add(
                 AppShortcut(
                     intent = null,
                     label = label,
                     appLabel = appLabelOf(packageName),
                     packageName = packageName,
-                    shortcutUri = LauncherShortcut.encode(packageName, shortcutId)
+                    shortcutUri = uri,
+                    icon = LauncherShortcut.shortcutIcon(this, uri)
                 )
             )
         }
+        LauncherShortcut.queryAll(this).forEach { addHosted(it) }
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val packages = packageManager.queryIntentActivities(launcher, 0)
             .mapNotNull { it.activityInfo?.packageName }
             .distinct()
+        // Host restriction varies per ROM; ask package by package too so a
+        // launcher that only answers targeted queries still yields its
+        // dynamic entries (Cốc Cốc's private tab, Morphe's repair action…).
+        if (LauncherShortcut.hasAccess(this)) {
+            packages.forEach packageQueryLoop@{ packageName ->
+                if (packageName == this.packageName) return@packageQueryLoop
+                LauncherShortcut.queryPackage(this, packageName).forEach { addHosted(it) }
+            }
+        }
         packages.forEach packageLoop@{ packageName ->
             if (packageName == this.packageName) return@packageLoop
             val info = try {
@@ -840,15 +860,18 @@ class WidgetPickerActivity : Activity() {
                 Log.w(TAG, "Unable to read resources of $packageName", error)
                 return@packageLoop
             }
-            info.activities?.forEach activityLoop@{ activity ->
-                val resourceId = activity.metaData?.getInt(SHORTCUTS_META_DATA) ?: 0
-                if (resourceId == 0) return@activityLoop
+            val resourceIds = LinkedHashSet<Int>()
+            appInfo.metaData?.getInt(SHORTCUTS_META_DATA)?.takeIf { it != 0 }?.let { resourceIds += it }
+            info.activities?.forEach { activity ->
+                activity.metaData?.getInt(SHORTCUTS_META_DATA)?.takeIf { it != 0 }?.let { resourceIds += it }
+            }
+            resourceIds.forEach resourceLoop@{ resourceId ->
                 val parser = try {
                     resources.getXml(resourceId)
                 } catch (error: Exception) {
                     Log.w(TAG, "Unable to read shortcuts of $packageName", error)
-                    null
-                } ?: return@activityLoop
+                    return@resourceLoop
+                }
                 try {
                     readShortcuts(parser, resources, packageName, appLabel).forEach { add(it) }
                 } catch (error: Exception) {
@@ -1193,7 +1216,9 @@ class WidgetPickerActivity : Activity() {
         val appLabel: String,
         val packageName: String,
         /** Set for launcher-hosted shortcuts that only exist as dynamic/pinned. */
-        val shortcutUri: String? = null
+        val shortcutUri: String? = null,
+        /** Shortcut artwork with the app badge, drawn instead of the app icon. */
+        val icon: Drawable? = null
     )
 
     companion object {

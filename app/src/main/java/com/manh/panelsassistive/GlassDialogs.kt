@@ -35,7 +35,9 @@ object GlassDialogs {
         val glyph: String? = null,
         val actionId: String? = null,
         val iconPackage: String? = null,
-        val selected: Boolean = false
+        val selected: Boolean = false,
+        /** Ready-made icon (shortcut artwork, packed app icon…) drawn before [iconPackage]. */
+        val iconDrawable: Drawable? = null
     )
 
     class Sheet internal constructor(
@@ -176,7 +178,7 @@ object GlassDialogs {
         sheet.show()
     }
 
-    private fun roundButton(
+    fun roundButton(
         context: Context,
         glyph: String,
         prominent: Boolean,
@@ -344,6 +346,12 @@ object GlassDialogs {
 
     private fun icon(activity: Context, item: Item): View {
         if (item.actionId != null) return ActionGlyphView(activity, item.actionId, GlassUi.ACCENT)
+        if (item.iconDrawable != null) {
+            return ImageView(activity).apply {
+                setImageDrawable(item.iconDrawable)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }
+        }
         if (item.iconPackage != null) {
             val drawable = appIcon(activity, item.iconPackage)
             if (drawable != null) {

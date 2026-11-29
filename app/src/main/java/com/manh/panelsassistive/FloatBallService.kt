@@ -947,7 +947,9 @@ class FloatBallService : Service() {
         val rows = maxOf(
             page.rows.coerceIn(1, 30),
             page.items.maxOfOrNull {
-                (it.position.coerceAtLeast(0) / columns) + it.occupiedRows.coerceAtMost(10)
+                (it.position.coerceAtLeast(0) / columns) +
+                    ceil(it.offsetY.coerceIn(0f, 0.95f) + it.spanY).toInt() +
+                    AppPrefs.labelRows(this, it.type)
             } ?: 1
         ).coerceIn(1, 30)
         val viewportWidthDp = PanelViewportMetrics.widthDp(page.areaColumns, page.cellWidthDp)
@@ -1038,22 +1040,37 @@ class FloatBallService : Service() {
         }
         val columns = page.columns.coerceIn(2, 20)
         val maxRowExclusive = page.items.maxOfOrNull { item ->
-            (item.position.coerceAtLeast(0) / columns) + item.occupiedRows.coerceAtMost(10)
+            (item.position.coerceAtLeast(0) / columns) +
+                ceil(item.offsetY.coerceIn(0f, 0.95f) + item.spanY).toInt() +
+                AppPrefs.labelRows(this, item.type)
         } ?: 1
         val rows = maxOf(page.rows.coerceIn(1, 30), maxRowExclusive).coerceIn(1, 30)
         grid.rowCount = rows
         val occupied = mutableSetOf<Int>()
+        val showLabels = AppPrefs.showPanelLabels(this)
         page.items.forEach { item ->
             val position = item.position.coerceAtLeast(0)
             val row = position / columns
             val column = position % columns
-            // Fractional spans draw at their exact size but reserve whole cells
-            // (ceil), so neighbours keep clear of the half cell. In free mode
-            // collisions are not checked, matching the panel preview.
-            val spanX = item.spanX.coerceIn(1f, (columns - column).toFloat())
-            val spanY = item.spanY.coerceIn(1f, 10f)
-            val occupiedX = ceil(spanX).toInt().coerceAtLeast(1)
-            val occupiedY = ceil(spanY).toInt().coerceAtLeast(1)
+            if (row >= rows) return@forEach
+            val offsetX = item.offsetX.coerceIn(0f, 0.95f)
+            val offsetY = item.offsetY.coerceIn(0f, 0.95f)
+            val labelRows = AppPrefs.labelRows(this, item.type)
+            // Fractional spans and offsets draw at their exact size but reserve
+            // whole cells (ceil), so neighbours keep clear of the half cell and
+            // of the name row below the icon. Free mode skips collisions.
+            val spanX = item.spanX.coerceIn(
+                1f,
+                (columns - column - offsetX).coerceAtLeast(1f)
+            )
+            val spanY = item.spanY.coerceIn(
+                1f,
+                (rows - row - offsetY - labelRows).coerceAtLeast(1f)
+            )
+            val occupiedX = ceil(offsetX + spanX).toInt().coerceAtLeast(1)
+                .coerceAtMost(columns - column)
+            val occupiedY = (ceil(offsetY + spanY).toInt().coerceAtLeast(1) + labelRows)
+                .coerceAtMost(rows - row)
             for (dy in 0 until occupiedY) for (dx in 0 until occupiedX) {
                 occupied.add((row + dy) * columns + column + dx)
             }
@@ -1062,11 +1079,53 @@ class FloatBallService : Service() {
             // exact whole-cell rows/columns; the item itself is drawn at the
             // fractional size at the top-start, leaving the half cell empty.
             val holder = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
                 addView(child, FrameLayout.LayoutParams(
                     PanelViewportMetrics.spanPx(this@FloatBallService, page.cellWidthDp, spanX),
                     PanelViewportMetrics.spanPx(this@FloatBallService, page.rowHeightDp, spanY),
                     Gravity.TOP or Gravity.START
-                ))
+                ).apply {
+                    leftMargin = PanelViewportMetrics.shiftPx(
+                        this@FloatBallService, page.cellWidthDp, offsetX
+                    )
+                    topMargin = PanelViewportMetrics.shiftPx(
+                        this@FloatBallService, page.rowHeightDp, offsetY
+                    )
+                })
+                if (labelRows > 0 && showLabels) {
+                    val labelView = PanelEditDialogs.panelLabelView(
+                        this@FloatBallService,
+                        item.label
+                    )
+                    if (!popupEditMode) {
+                        labelView.setOnClickListener {
+                            launchPanelItem(item)
+                            scheduleCloseAfterTap()
+                        }
+                    }
+                    addView(
+                        labelView,
+                        FrameLayout.LayoutParams(
+                            PanelViewportMetrics.spanPx(
+                                this@FloatBallService, page.cellWidthDp, spanX
+                            ),
+                            PanelViewportMetrics.sizePx(
+                                this@FloatBallService, page.rowHeightDp / 2
+                            ),
+                            Gravity.TOP or Gravity.START
+                        ).apply {
+                            leftMargin = PanelViewportMetrics.shiftPx(
+                                this@FloatBallService, page.cellWidthDp, offsetX
+                            )
+                            topMargin = PanelViewportMetrics.shiftPx(
+                                this@FloatBallService, page.rowHeightDp, offsetY
+                            ) + PanelViewportMetrics.spanPx(
+                                this@FloatBallService, page.rowHeightDp, spanY
+                            )
+                        }
+                    )
+                }
             }
             val params = GridLayout.LayoutParams(
                 GridLayout.spec(row, occupiedY),
@@ -1157,7 +1216,6 @@ class FloatBallService : Service() {
         } else {
             createPanelShortcut(
                 item,
-                showLabel = AppPrefs.showPanelLabels(this),
                 tileWidthDp = PanelViewportMetrics.spanDp(this, cellWidthDp, spanX),
                 tileHeightDp = PanelViewportMetrics.spanDp(this, rowHeightDp, spanY)
             )
@@ -1287,7 +1345,6 @@ class FloatBallService : Service() {
                         background = sliderTileBackground()
                         val shortcutView = createPanelShortcut(
                             PanelItem(shortcut.type, shortcut.value, shortcut.label),
-                            showLabel = false,
                             tileWidthDp = 44,
                             tileHeightDp = 44
                         )
@@ -1938,17 +1995,28 @@ class FloatBallService : Service() {
             (page.columns - column).coerceAtLeast(1)
         ) { spanX, spanY ->
             val row = current.position.coerceAtLeast(0) / page.columns
-            val occupiedX = ceil(spanX).toInt().coerceAtLeast(1)
-            val occupiedY = ceil(spanY).toInt().coerceAtLeast(1)
+            val targetLeft = kotlin.math.floor(column + current.offsetX).toInt()
+            val targetRight = ceil(column + current.offsetX + spanX - 0.001f).toInt()
+            val targetTop = kotlin.math.floor(row + current.offsetY).toInt()
+            val targetBottom =
+                ceil(row + current.offsetY + spanY - 0.001f).toInt() +
+                    AppPrefs.labelRows(this, current.type)
             val overlaps = !AppPrefs.panelFreeMode(this) && page.items.any { other ->
                 if (other.id == current.id) return@any false
                 val otherPosition = other.position.coerceAtLeast(0)
                 val otherColumn = otherPosition % page.columns
                 val otherRow = otherPosition / page.columns
-                column < otherColumn + other.occupiedColumns &&
-                    column + occupiedX > otherColumn &&
-                    row < otherRow + other.occupiedRows &&
-                    row + occupiedY > otherRow
+                val otherLeft = kotlin.math.floor(otherColumn + other.offsetX).toInt()
+                val otherRight =
+                    ceil(otherColumn + other.offsetX + other.spanX - 0.001f).toInt()
+                val otherTop = kotlin.math.floor(otherRow + other.offsetY).toInt()
+                val otherBottom =
+                    ceil(otherRow + other.offsetY + other.spanY - 0.001f).toInt() +
+                        AppPrefs.labelRows(this, other.type)
+                targetLeft < otherRight &&
+                    targetRight > otherLeft &&
+                    targetTop < otherBottom &&
+                    targetBottom > otherTop
             }
             if (overlaps) return@showSize false
             val items = page.items.map {
@@ -1960,38 +2028,20 @@ class FloatBallService : Service() {
         }
     }
 
-    private fun movePopupItemBy(item: PanelItem, dx: Int, dy: Int) {
-        val page = selectedPopupPage()
-        val current = page.items.firstOrNull { it.id == item.id } ?: return
-        val columns = page.columns.coerceAtLeast(1)
-        val source = current.position.coerceAtLeast(0)
-        val sourceColumn = source % columns
-        val sourceRow = source / columns
-        val occupiedX = ceil(current.spanX).toInt().coerceAtLeast(1)
-        val occupiedY = ceil(current.spanY).toInt().coerceAtLeast(1)
-        val targetColumn = (sourceColumn + dx).coerceIn(0, (columns - occupiedX).coerceAtLeast(0))
-        val targetRow = (sourceRow + dy).coerceIn(0, (19 - occupiedY).coerceAtLeast(0))
-        val destination = targetRow * columns + targetColumn
-        if (destination == source) return
-        val overlaps = !AppPrefs.panelFreeMode(this) && page.items.any { other ->
-            if (other.id == current.id) return@any false
-            val otherPosition = other.position.coerceAtLeast(0)
-            val otherColumn = otherPosition % columns
-            val otherRow = otherPosition / columns
-            targetColumn < otherColumn + other.occupiedColumns &&
-                targetColumn + occupiedX > otherColumn &&
-                targetRow < otherRow + other.occupiedRows &&
-                targetRow + occupiedY > otherRow
+    private fun movePopupItemBy(item: PanelItem, dx: Float, dy: Float) {
+        when (AppPrefs.movePanelItem(
+            this,
+            usesLandscapeLayout(),
+            selectedPopupPage().id,
+            item.id,
+            dx,
+            dy
+        )) {
+            PanelMoveResult.MOVED -> populateWidgetList()
+            PanelMoveResult.BLOCKED ->
+                Toast.makeText(this, R.string.panel_move_blocked, Toast.LENGTH_SHORT).show()
+            PanelMoveResult.UNCHANGED -> Unit
         }
-        if (overlaps) {
-            Toast.makeText(this, R.string.panel_move_blocked, Toast.LENGTH_SHORT).show()
-            return
-        }
-        val updated = page.items.map {
-            if (it.id == current.id) it.copy(position = destination) else it
-        }
-        AppPrefs.updatePanel(this, usesLandscapeLayout(), page.copy(items = updated))
-        populateWidgetList()
     }
 
     private fun selectedPopupPage(): WidgetPanelPage {
@@ -2064,7 +2114,6 @@ class FloatBallService : Service() {
 
     private fun createPanelShortcut(
         item: PanelItem,
-        showLabel: Boolean = AppPrefs.showPanelLabels(this),
         touchObserver: ((View, MotionEvent) -> Boolean)? = null,
         tileWidthDp: Int = selectedCellWidth() - 6,
         tileHeightDp: Int = selectedRowHeight() - 6
@@ -2099,17 +2148,6 @@ class FloatBallService : Service() {
                     Log.w(TAG, "Unable to load panel item icon", error)
                     setImageResource(android.R.drawable.sym_def_app_icon)
                 }
-            })
-        }
-        if (showLabel) {
-            cell.addView(TextView(this).apply {
-                text = item.label
-                textSize = 11f
-                setTextColor(Color.rgb(225, 229, 235))
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setPadding(dp(2), dp(4), dp(2), 0)
             })
         }
         cell.setOnClickListener {

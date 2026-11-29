@@ -24,6 +24,7 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -112,7 +113,7 @@ internal object PanelEditDialogs {
     fun showMove(
         context: Context,
         title: String,
-        onMove: (Int, Int) -> Unit
+        onMove: (Float, Float) -> Unit
     ) {
         val dialog = Dialog(context)
         val root = LinearLayout(context).apply {
@@ -146,7 +147,8 @@ internal object PanelEditDialogs {
         }
         fun addDirection(label: String, description: Int, dx: Int, dy: Int, row: Int, column: Int) {
             val button = actionButton(context, label, emphasized = true, description = description) {
-                onMove(dx, dy)
+                val step = AppPrefs.panelMoveStep(context)
+                onMove(dx * step, dy * step)
             }
             directions.addView(button, GridLayout.LayoutParams(
                 GridLayout.spec(row),
@@ -161,9 +163,26 @@ internal object PanelEditDialogs {
         addDirection("←", R.string.move_item_left, -1, 0, 1, 0)
         addDirection("→", R.string.move_item_right, 1, 0, 1, 2)
         addDirection("↓", R.string.move_item_down, 0, 1, 2, 1)
-        directions.addView(actionButton(context, "✓", description = R.string.confirm_position) {
-            dialog.dismiss()
-        }, GridLayout.LayoutParams(
+        val gear = FrameLayout(context).apply {
+            background = panelBackground(context, 0xBB2869A5.toInt(), 12)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Bước di chuyển"
+            addView(
+                LucideGlyphView(context, "settings", Color.WHITE),
+                FrameLayout.LayoutParams(context.dp(20), context.dp(20), Gravity.CENTER)
+            )
+            setOnClickListener {
+                showMoveStep(context) { step ->
+                    Toast.makeText(
+                        context,
+                        "Bước di chuyển x" + formatStep(step),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+        directions.addView(gear, GridLayout.LayoutParams(
             GridLayout.spec(1),
             GridLayout.spec(1)
         ).apply {
@@ -183,6 +202,92 @@ internal object PanelEditDialogs {
         window.setLayout(context.dp(238), ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         positionMoveDialog(dialog, context, titleView)
+    }
+
+    /**
+     * Step used by the move dialog's arrows: half a cell, whole cells or any
+     * custom fraction, so items can sit between grid lines.
+     */
+    fun showMoveStep(context: Context, onStep: (Float) -> Unit) {
+        val dialog = Dialog(context)
+        val current = AppPrefs.panelMoveStep(context)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(14))
+            background = panelBackground(context)
+        }
+        root.addView(dialogHeader(context, "Bước di chuyển") { dialog.dismiss() })
+        val presets = listOf(0.5f, 1f, 1.5f)
+        val presetRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, context.dp(6), 0, context.dp(4))
+        }
+        presets.forEachIndexed { index, step ->
+            val button = actionButton(
+                context,
+                "x" + formatStep(step),
+                emphasized = kotlin.math.abs(step - current) < 0.001f
+            ) {
+                AppPrefs.setPanelMoveStep(context, step)
+                onStep(step)
+                dialog.dismiss()
+            }
+            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(46), 1f).apply {
+                if (index > 0) marginStart = context.dp(6)
+            })
+        }
+        root.addView(presetRow)
+        val customRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, context.dp(8), 0, 0)
+        }
+        customRow.addView(TextView(context).apply {
+            text = "x"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+        })
+        val input = EditText(context).apply {
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            hint = "0.5"
+            setHintTextColor(0xFF9FB4C8.toInt())
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setText(formatStep(current))
+            setSelectAllOnFocus(true)
+            background = panelBackground(context, 0x332D4052, 12)
+            setPadding(context.dp(12), context.dp(8), context.dp(12), context.dp(8))
+        }
+        customRow.addView(input, LinearLayout.LayoutParams(0, context.dp(46), 1f).apply {
+            marginStart = context.dp(8)
+            marginEnd = context.dp(8)
+        })
+        fun applyCustom() {
+            val parsed = input.text.toString().trim().replace(',', '.').toFloatOrNull()
+            if (parsed == null || parsed < 0.1f || parsed > 5f) {
+                input.error = "Nhập từ 0.1 đến 5"
+                return
+            }
+            AppPrefs.setPanelMoveStep(context, parsed)
+            onStep(parsed)
+            dialog.dismiss()
+        }
+        customRow.addView(actionButton(context, "OK", emphasized = true) { applyCustom() },
+            LinearLayout.LayoutParams(context.dp(62), context.dp(46)))
+        root.addView(customRow)
+        dialog.setContentView(root)
+        dialog.setCancelable(true)
+        configureDialog(dialog, context, focusable = true)
+        dialog.show()
+        dialog.window?.setLayout(context.dp(268), ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    private fun formatStep(step: Float): String {
+        val rounded = (step * 10f).roundToInt() / 10f
+        return if (rounded % 1f == 0f) rounded.toInt().toString()
+        else rounded.toString()
     }
 
     fun showUndoNotice(
@@ -228,6 +333,18 @@ internal object PanelEditDialogs {
         cellWidthDp: Int,
         rowHeightDp: Int,
     ) = PanelGridGuidesDrawable(context, columns, cellWidthDp, rowHeightDp)
+
+    /** Name under a panel icon: two lines at most, kept in the top half of its row. */
+    fun panelLabelView(context: Context, label: String): TextView = TextView(context).apply {
+        text = label
+        textSize = 10f
+        setTextColor(0xFFE1E5EB.toInt())
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        includeFontPadding = false
+        setPadding(context.dp(1), context.dp(2), context.dp(1), 0)
+    }
 
     private fun configureDialog(dialog: Dialog, context: Context, focusable: Boolean) {
         dialog.window?.apply {
