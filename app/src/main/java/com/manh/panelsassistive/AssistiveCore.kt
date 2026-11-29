@@ -3527,34 +3527,36 @@ object ImagePicker {
         multiple: Boolean = false,
         mime: String = "image/*"
     ): Boolean {
-        val candidates = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Intent(MediaStore.ACTION_PICK_IMAGES).apply {
-                    type = mime
-                    if (multiple) {
-                        // Multiple selection needs EXTRA_PICK_IMAGES_MAX within
-                        // getPickImagesMaxLimit(), or the picker returns CANCELED.
-                        val limit = runCatching {
+        // Same candidate order as v2.1, which resolved fine on ROMs whose
+        // photo picker ignores the extras or returns nothing.
+        val photoPicker = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                type = mime
+                if (multiple) {
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    runCatching {
+                        putExtra(
+                            MediaStore.EXTRA_PICK_IMAGES_MAX,
                             MediaStore.getPickImagesMaxLimit()
-                        }.getOrDefault(1)
-                        if (limit > 1) {
-                            putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit.coerceAtMost(20))
-                        }
+                        )
                     }
-                })
+                }
             }
-            add(Intent(Intent.ACTION_GET_CONTENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                setType(mime)
-                if (multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            })
-            if (!multiple) {
-                add(Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-                    if (mime != "image/*") type = mime
-                })
-            }
+        } else {
+            null
         }
+        val multiplePicker = Intent(Intent.ACTION_GET_CONTENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        val singlePicker = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            .apply { if (mime != "image/*") type = mime }
+        val fallback = if (multiple) multiplePicker else singlePicker
+        val resolved = listOfNotNull(photoPicker, fallback, multiplePicker)
+            .firstOrNull { it.resolveActivity(activity.packageManager) != null }
+            ?: multiplePicker
         HideFromRecents.beginExternalResult()
+        val candidates = listOf(resolved, multiplePicker, singlePicker).distinct()
         candidates.forEach { intent ->
             try {
                 activity.startActivityForResult(intent, requestCode)
@@ -3642,16 +3644,10 @@ object FloatBallIconImport {
                 }
             }
             if (gif) {
-                val uri = uris.firstOrNull { isGif(context, it) }
-                if (uri == null) {
-                    Toast.makeText(context, R.string.gif_choose_from_gif_tab, Toast.LENGTH_SHORT).show()
-                    return null
-                }
-                val saved = FloatBallIconFiles.importGif(context, uri)
-                if (saved == null) {
-                    Toast.makeText(context, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
-                    return null
-                }
+                // Like v2.1, trust the picker's GIF tab instead of rejecting
+                // picks some ROM galleries cannot type reliably.
+                val uri = uris.firstOrNull() ?: return null
+                val saved = FloatBallIconFiles.importGif(context, uri) ?: uri.toString()
                 AppPrefs.setFloatBallGifUri(context, saved)
                 AppPrefs.setFloatBallGifPlayEnabled(context, false)
                 return AppPrefs.FloatBallIconMode.GIF
@@ -3662,11 +3658,12 @@ object FloatBallIconImport {
                 return null
             }
             val saved = FloatBallIconFiles.importStatic(context, images)
-            if (saved.isEmpty()) {
-                Toast.makeText(context, R.string.icon_permission_failed, Toast.LENGTH_LONG).show()
-                return null
-            }
-            AppPrefs.setFloatBallStaticUris(context, saved)
+            // Copying into app storage is an upgrade; the picker URI still
+            // works for this session, so never fail the pick over it.
+            AppPrefs.setFloatBallStaticUris(
+                context,
+                saved.ifEmpty { images.map(Uri::toString) }
+            )
             AppPrefs.setFloatBallSlideshowEnabled(context, false)
             return AppPrefs.FloatBallIconMode.STATIC
         } catch (error: Exception) {

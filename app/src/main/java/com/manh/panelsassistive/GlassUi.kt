@@ -288,7 +288,7 @@ object GlassUi {
             )
             trackTintList = ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                intArrayOf(Color.argb(200, 78, 150, 232), Color.argb(60, 255, 255, 255))
+                intArrayOf(withAlpha(ACCENT, 0.8f), Color.argb(60, 255, 255, 255))
             )
             setOnCheckedChangeListener { _, enabled -> onChanged(enabled) }
         }
@@ -412,7 +412,7 @@ object GlassUi {
     ): FrameLayout = FrameLayout(context).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(withAlpha(ICON_COLOR, if (highlighted) 0.24f else 0.13f))
+            setColor(withAlpha(ACCENT, if (highlighted) 0.24f else 0.13f))
             setStroke(
                 dp(context, if (highlighted) 2 else 1).coerceAtLeast(1),
                 if (highlighted) ACCENT else Color.argb(90, 255, 255, 255)
@@ -486,8 +486,9 @@ object GlassUi {
         sizeDp: Int = 40,
         glyphDp: Int = 22
     ): FrameLayout = FrameLayout(context).apply {
+        // The plate carries the accent; the glyph keeps the separate icon colour.
         background = GradientDrawable().apply {
-            setColor(withAlpha(ICON_COLOR, 0.15f))
+            setColor(withAlpha(ACCENT, 0.15f))
             cornerRadius = dp(context, 12).toFloat()
         }
         addView(
@@ -508,7 +509,7 @@ object GlassUi {
     fun floatBallTile(context: Context, sizeDp: Int = 40, glyphDp: Int = 22): FrameLayout =
         FrameLayout(context).apply {
             background = GradientDrawable().apply {
-                setColor(Color.argb(38, 124, 190, 255))
+                setColor(withAlpha(ACCENT, 0.15f))
                 cornerRadius = dp(context, 12).toFloat()
             }
             addView(
