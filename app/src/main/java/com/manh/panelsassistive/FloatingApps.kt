@@ -141,6 +141,26 @@ object FloatingApps {
     }
 
     /**
+     * App opened by a floating-ball gesture or the assistant replacement. Uses
+     * its own switch so action launches stay independent from the panels.
+     */
+    fun openActionApp(
+        context: Context,
+        component: ComponentName,
+        trigger: PointF? = null
+    ): Boolean {
+        val intent = launchIntent(component)
+        if (!AppPrefs.freeformActionApps(context)) {
+            context.startActivity(intent)
+            return true
+        }
+        if (launchFreeform(context, intent, component, trigger)) return true
+        if (shizukuReady() && launchWithShizuku(context, component)) return true
+        context.startActivity(intent)
+        return true
+    }
+
+    /**
      * Launches a saved shortcut (launcher shortcut or intent URI) in a freeform
      * window when "freeform for shortcuts" is on. Returns false when the switch
      * is off or the platform refused, so the caller falls back to a normal launch.

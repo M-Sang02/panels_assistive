@@ -62,9 +62,10 @@ class FreeformSettingsActivity : Activity() {
         root.addView(GlassUi.pageHeader(
             this,
             "Cửa sổ tự do",
-            "Cấu hình cách mở và kích thước cửa sổ nổi cho app bật từ bảng."
+            "Cửa sổ nổi cho bảng tiện ích/bảng mở rộng và riêng cho app/lối tắt của thao tác."
         ))
         root.addView(launchCard())
+        root.addView(actionCard())
         root.addView(windowCard())
         root.addView(shizukuCard())
         setContentView(ScrollView(this).apply { addView(root) })
@@ -72,33 +73,22 @@ class FreeformSettingsActivity : Activity() {
 
     private fun launchCard(): LinearLayout = GlassUi.glassCard(this).apply {
         val activity = this@FreeformSettingsActivity
-        addView(GlassUi.cardTitle(activity, "Cách mở"))
-        addView(hint("Bật để app mở từ bảng chạy trong cửa sổ nổi. Kiểu mở quyết định chạm và nhấn giữ."))
+        addView(GlassUi.cardTitle(activity, "Cách mở bảng"))
+        addView(hint(
+            "Bật là áp dụng ngay cho bảng tiện ích và bảng mở rộng, không cần khởi động lại. " +
+                "Kiểu mở bên dưới quyết định chạm và nhấn giữ trên biểu tượng app trong bảng."
+        ))
         addView(switchRow(
-            "Cửa sổ tự do cho app",
+            "Cửa sổ tự do cho bảng tiện ích",
             AppPrefs.freeformApps(activity),
-            "Áp dụng cho biểu tượng ứng dụng trong bảng. Khi tắt, app mở toàn màn hình như bình thường."
+            "Áp dụng cho biểu tượng ứng dụng trên bảng tiện ích/bảng mở rộng. Khi tắt, app mở toàn màn hình như bình thường."
         ) { on ->
             AppPrefs.setFreeformApps(activity, on)
             if (on) {
-                FloatingApps.enableFreeformSupport()
-                if (FloatingApps.shizukuInstalled(activity) && !FloatingApps.shizukuReady()) {
-                    FloatingApps.requestShizukuPermission(activity)
+                if (AppPrefs.freeformPolicy(activity) == FloatingApps.Policy.ALWAYS_FULLSCREEN.id) {
+                    AppPrefs.setFreeformPolicy(activity, FloatingApps.Policy.ALWAYS_FREE_WINDOW.id)
                 }
-            }
-            render()
-        })
-        addView(switchRow(
-            "Cửa sổ tự do cho lối tắt",
-            AppPrefs.freeformShortcuts(activity),
-            "Áp dụng cho lối tắt mở từ thao tác bóng nổi, thay trợ lý…; tách riêng với công tắc app ở trên."
-        ) { on ->
-            AppPrefs.setFreeformShortcuts(activity, on)
-            if (on) {
-                FloatingApps.enableFreeformSupport()
-                if (FloatingApps.shizukuInstalled(activity) && !FloatingApps.shizukuReady()) {
-                    FloatingApps.requestShizukuPermission(activity)
-                }
+                enableFreeformSupport(activity)
             }
             render()
         })
@@ -107,9 +97,48 @@ class FreeformSettingsActivity : Activity() {
         addView(hint(policyCaption(current)))
     }
 
+    /**
+     * Action-only freeform. A separate card and preference set so enabling it
+     * never changes how the widget/expansion panels launch.
+     */
+    private fun actionCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        val activity = this@FreeformSettingsActivity
+        addView(GlassUi.cardTitle(activity, "App/lối tắt của thao tác"))
+        addView(hint(
+            "Chỉ áp dụng khi thao tác bóng nổi hoặc thay trợ lý mở app/lối tắt. " +
+                "Độc lập với cửa sổ tự do của bảng; có thể bật nhanh ở mục Thao tác và cử chỉ."
+        ))
+        addView(switchRow(
+            "Cửa sổ tự do cho app",
+            AppPrefs.freeformActionApps(activity),
+            "App chọn cho một thao tác bóng nổi/trợ lý sẽ mở trong cửa sổ nổi."
+        ) { on ->
+            AppPrefs.setFreeformActionApps(activity, on)
+            if (on) enableFreeformSupport(activity)
+            render()
+        })
+        addView(switchRow(
+            "Cửa sổ tự do cho lối tắt",
+            AppPrefs.freeformShortcuts(activity),
+            "Lối tắt chọn cho một thao tác bóng nổi/trợ lý sẽ mở trong cửa sổ nổi."
+        ) { on ->
+            AppPrefs.setFreeformShortcuts(activity, on)
+            if (on) enableFreeformSupport(activity)
+            render()
+        })
+    }
+
+    private fun enableFreeformSupport(activity: Activity) {
+        FloatingApps.enableFreeformSupport()
+        if (FloatingApps.shizukuInstalled(activity) && !FloatingApps.shizukuReady()) {
+            FloatingApps.requestShizukuPermission(activity)
+        }
+    }
+
     private fun windowCard(): LinearLayout = GlassUi.glassCard(this).apply {
         val activity = this@FreeformSettingsActivity
-        addView(GlassUi.cardTitle(activity, "Cửa sổ tự do"))
+        addView(GlassUi.cardTitle(activity, "Kích thước và vị trí"))
+        addView(hint("Dùng chung cho cả cửa sổ nổi của bảng lẫn của app/lối tắt."))
         val mode = FloatingApps.mode(activity)
         addView(settingRow("Chế độ OEM", modeSummary()) { showModePicker() })
         addView(hint(modeCaption(mode)))
@@ -205,7 +234,7 @@ class FreeformSettingsActivity : Activity() {
             this,
             "Kiểu mở",
             items,
-            "Chạm và nhấn giữ trên biểu tượng app trong bảng",
+            "Chạm và nhấn giữ trên biểu tượng app trong bảng tiện ích/bảng mở rộng",
             searchable = false
         ) { item ->
             item.id.toIntOrNull()?.let { AppPrefs.setFreeformPolicy(this, it) }

@@ -402,20 +402,48 @@ object GlassUi {
         }
     }
 
-    /** Small palette tile that opens the shared HSV picker. */
+    /** Compact palette tile with a visible label; opens the shared HSV picker. */
     fun paletteButton(
         context: Context,
         initial: Int,
         title: String,
-        onPick: (Int) -> Unit
+        onPick: (Int) -> Unit,
+        highlighted: Boolean = false
     ): FrameLayout = FrameLayout(context).apply {
-        background = fieldBackground(context, 12)
+        background = if (highlighted) {
+            GradientDrawable().apply {
+                setColor(withAlpha(ACCENT, 0.18f))
+                cornerRadius = dp(context, 12).toFloat()
+                setStroke(dp(context, 1).coerceAtLeast(1), ACCENT)
+            }
+        } else {
+            fieldBackground(context, 12)
+        }
         contentDescription = "Bảng màu tùy chỉnh"
         isClickable = true
         isFocusable = true
         addView(
-            LucideGlyphView(context, "palette", ICON_COLOR),
-            FrameLayout.LayoutParams(dp(context, 18), dp(context, 18), Gravity.CENTER)
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(dp(context, 8), 0, dp(context, 9), 0)
+                addView(
+                    LucideGlyphView(context, "palette", if (highlighted) ACCENT else ICON_COLOR),
+                    LinearLayout.LayoutParams(dp(context, 16), dp(context, 16))
+                )
+                addView(TextView(context).apply {
+                    text = "Màu khác"
+                    textSize = 11f
+                    setTextColor(if (highlighted) ACCENT else TEXT_SECONDARY)
+                    includeFontPadding = false
+                    setPadding(dp(context, 5), 0, 0, 0)
+                })
+            },
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
         )
         setOnClickListener {
             val activity = context as? Activity ?: return@setOnClickListener
@@ -424,8 +452,8 @@ object GlassUi {
     }
 
     /**
-     * One unified colour strip: 32dp swatches followed by the palette button,
-     * horizontally scrollable. Every colour section uses this exact row.
+     * One unified colour strip: scrollable swatches plus a pinned "Màu khác"
+     * tile, so the custom picker is always reachable beyond the presets.
      */
     fun paletteRow(
         context: Context,
@@ -435,8 +463,9 @@ object GlassUi {
         chips: MutableList<Pair<Int, View>>? = null,
         initial: Int = selected,
         onPick: (Int) -> Unit
-    ): HorizontalScrollView = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
+    ): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -450,10 +479,18 @@ object GlassUi {
                     marginEnd = dp(context, 7)
                 })
             }
-            addView(paletteButton(context, initial, title, onPick),
-                LinearLayout.LayoutParams(dp(context, 36), dp(context, 36)))
         }
-        addView(row)
+        addView(HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            paletteButton(context, initial, title, onPick, selected !in palette),
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(context, 34)
+            ).apply { marginStart = dp(context, 4) }
+        )
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT

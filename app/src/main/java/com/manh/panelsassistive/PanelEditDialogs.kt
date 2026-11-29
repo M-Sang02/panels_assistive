@@ -234,15 +234,15 @@ internal object PanelEditDialogs {
         }
         val presetRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, context.dp(10), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
         }
         val presetButtons = mutableListOf<TextView>()
         fun highlightPresets(step: Float) {
             presetButtons.forEachIndexed { index, button ->
                 button.background = panelBackground(
                     context,
-                    if (kotlin.math.abs(presets[index] - step) < 0.001f) 0xBB2869A5.toInt()
-                    else 0x55364759
+                    if (kotlin.math.abs(presets[index] - step) < 0.001f) 0xFF2F6FA8.toInt()
+                    else 0xFF2C3D4F.toInt()
                 )
             }
         }
@@ -252,14 +252,28 @@ internal object PanelEditDialogs {
                 input.setText(formatStep(step))
                 input.setSelection(input.text.length)
                 highlightPresets(step)
+            }.apply {
+                // Identical metrics for every preset: a shorter label must not
+                // grow a taller button than its neighbours.
+                textSize = 14f
+                includeFontPadding = false
+                minHeight = 0
+                setPadding(0, 0, 0, 0)
             }
             presetButtons.add(button)
-            presetRow.addView(button, LinearLayout.LayoutParams(0, context.dp(44), 1f).apply {
+            presetRow.addView(button, LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f
+            ).apply {
                 if (index > 0) marginStart = context.dp(8)
             })
         }
         highlightPresets(current)
-        root.addView(presetRow)
+        root.addView(presetRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            context.dp(46)
+        ).apply { topMargin = context.dp(10) })
         val customRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

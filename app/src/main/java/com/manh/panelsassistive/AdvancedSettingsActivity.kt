@@ -260,19 +260,22 @@ class AdvancedSettingsActivity : Activity() {
         val activity = this@AdvancedSettingsActivity
         addView(cardHeader("app-window", "Cửa sổ tự do"))
         addView(label(
-            "Mở app từ bảng trong cửa sổ nổi. Bên trong có kiểu mở, chế độ OEM cho " +
-                "ColorOS / HarmonyOS / OriginOS / FlymeOS và chỉnh kích thước, vị trí.",
+            "Mở app trên bảng tiện ích/bảng mở rộng trong cửa sổ nổi. Bật là áp dụng ngay. " +
+                "Cửa sổ tự do cho app/lối tắt của thao tác được bật riêng trong Thao tác và cử chỉ.",
             13,
             GlassUi.TEXT_SECONDARY
         ).apply { setPadding(0, dp(8), 0, dp(6)) })
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("Bật cửa sổ tự do", 14, GlassUi.TEXT_PRIMARY),
+            addView(label("Bật cửa sổ tự do cho bảng", 14, GlassUi.TEXT_PRIMARY),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(GlassUi.switch(activity, AppPrefs.freeformApps(activity)) { on ->
                 AppPrefs.setFreeformApps(activity, on)
                 if (on) {
+                    if (AppPrefs.freeformPolicy(activity) == FloatingApps.Policy.ALWAYS_FULLSCREEN.id) {
+                        AppPrefs.setFreeformPolicy(activity, FloatingApps.Policy.ALWAYS_FREE_WINDOW.id)
+                    }
                     FloatingApps.enableFreeformSupport()
                     if (FloatingApps.shizukuInstalled(activity) && !FloatingApps.shizukuReady()) {
                         FloatingApps.requestShizukuPermission(activity)

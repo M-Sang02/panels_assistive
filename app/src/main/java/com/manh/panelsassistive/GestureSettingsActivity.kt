@@ -47,6 +47,7 @@ class GestureSettingsActivity : Activity() {
             "Gán hành động cho chạm bóng nổi và nút trợ lý."
         ))
         root.addView(gestureCard())
+        root.addView(freeformActionCard())
         root.addView(customTapCard())
         root.addView(quickTileCard())
         root.addView(shortcutCard())
@@ -79,6 +80,49 @@ class GestureSettingsActivity : Activity() {
             AppPrefs.setAction(this@GestureSettingsActivity, gesture, action)
             if (action == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
         })
+    }
+
+    /**
+     * Action-only freeform. Kept apart from the panel switches in the freeform
+     * settings so changing it here never alters the widget/expansion panels.
+     */
+    private fun freeformActionCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Cửa sổ tự do cho hành động"))
+        addView(hint(
+            "Chỉ áp dụng cho app/lối tắt được chọn cho thao tác bóng nổi hoặc thay trợ lý. " +
+                "Độc lập với cửa sổ tự do của bảng tiện ích/bảng mở rộng."
+        ))
+        addView(actionFreeformSwitch(
+            "App mở bằng thao tác",
+            AppPrefs.freeformActionApps(this@GestureSettingsActivity)
+        ) { enabled ->
+            AppPrefs.setFreeformActionApps(this@GestureSettingsActivity, enabled)
+            if (enabled) prepareFreeformSupport()
+        })
+        addView(actionFreeformSwitch(
+            "Lối tắt mở bằng thao tác",
+            AppPrefs.freeformShortcuts(this@GestureSettingsActivity)
+        ) { enabled ->
+            AppPrefs.setFreeformShortcuts(this@GestureSettingsActivity, enabled)
+            if (enabled) prepareFreeformSupport()
+        })
+    }
+
+    private fun actionFreeformSwitch(
+        title: String,
+        checked: Boolean,
+        onChanged: (Boolean) -> Unit
+    ): View = GlassUi.switch(this, checked) { onChanged(it) }.apply {
+        text = title
+        setTextColor(GlassUi.TEXT_PRIMARY)
+        setPadding(0, dp(10), 0, dp(6))
+    }
+
+    private fun prepareFreeformSupport() {
+        FloatingApps.enableFreeformSupport()
+        if (FloatingApps.shizukuInstalled(this) && !FloatingApps.shizukuReady()) {
+            FloatingApps.requestShizukuPermission(this)
+        }
     }
 
     private fun customTapCard(): LinearLayout = GlassUi.glassCard(this).apply {

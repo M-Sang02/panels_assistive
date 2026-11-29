@@ -256,6 +256,7 @@ object AppPrefs {
     private const val KEY_TAB_TRANSITION = "tab_transition"
     private const val KEY_PANEL_FREE_MODE = "panel_free_mode"
     private const val KEY_FREEFORM_APPS = "freeform_apps"
+    private const val KEY_FREEFORM_ACTION_APPS = "freeform_action_apps"
     private const val KEY_FREEFORM_SHORTCUTS = "freeform_shortcuts"
     private const val KEY_FREEFORM_POLICY = "freeform_launch_policy"
     private const val KEY_FREEFORM_MODE = "freeform_oem_mode"
@@ -1778,7 +1779,10 @@ object AppPrefs {
         store(context).edit().putBoolean(KEY_PANEL_FREE_MODE, enabled).apply()
     }
 
-    /** Launch panel app items in a floating (freeform) window instead of full screen. */
+    /**
+     * Panel-only freeform: apps on the widget and expansion panels. Turning it
+     * on takes effect on the next panel launch, no restart needed.
+     */
     fun freeformApps(context: Context) =
         store(context).getBoolean(KEY_FREEFORM_APPS, false)
 
@@ -1787,9 +1791,17 @@ object AppPrefs {
     }
 
     /**
-     * Separate switch for app/shortcut actions run from floating-ball gestures,
-     * the assistant replacement and the expansion panel.
+     * Action-only freeform for apps opened by floating-ball gestures or the
+     * assistant replacement. Deliberately independent from [freeformApps].
      */
+    fun freeformActionApps(context: Context) =
+        store(context).getBoolean(KEY_FREEFORM_ACTION_APPS, false)
+
+    fun setFreeformActionApps(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_FREEFORM_ACTION_APPS, enabled).apply()
+    }
+
+    /** Action-only freeform for shortcuts opened from gestures/assistant. */
     fun freeformShortcuts(context: Context) =
         store(context).getBoolean(KEY_FREEFORM_SHORTCUTS, false)
 
@@ -2994,7 +3006,7 @@ object ActionDispatcher {
             val value = Uri.decode(action.split(':', limit = 3).getOrNull(1).orEmpty())
             val component = ComponentName.unflattenFromString(value)
                 ?: throw IllegalArgumentException("Invalid selected app component")
-            FloatingApps.open(context, component)
+            FloatingApps.openActionApp(context, component)
         } catch (error: Exception) {
             Log.e("PanelsAssistive", "Unable to open the selected app", error)
             Toast.makeText(context, R.string.panel_item_launch_failed, Toast.LENGTH_SHORT).show()
