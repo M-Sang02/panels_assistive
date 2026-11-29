@@ -60,6 +60,7 @@ class WidgetPickerActivity : Activity() {
     private val previewExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var appShortcuts: List<AppShortcut>? = null
     private var shortcutsLoading = false
+    private var shortcutsCacheAccess = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,9 +79,22 @@ class WidgetPickerActivity : Activity() {
         pendingWidgetId = savedInstanceState?.getInt(STATE_PENDING_WIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
         providers = appWidgetManager.installedProviders.sortedBy { providerLabel(it).lowercase() }
+        shortcutsCacheAccess = LauncherShortcut.hasAccess(this)
 
         setContentView(createContent())
         renderSelection("")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Becoming the default home/assistant reveals extra shortcuts; drop
+        // the cached list so the next open lists them.
+        val access = LauncherShortcut.hasAccess(this)
+        if (access != shortcutsCacheAccess) {
+            shortcutsCacheAccess = access
+            appShortcuts = null
+            LauncherShortcut.invalidateCache()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -778,7 +792,8 @@ class WidgetPickerActivity : Activity() {
                 getString(R.string.app_shortcuts_hint)
             } else {
                 getString(R.string.app_shortcuts_hint) +
-                    " · Đặt Panels làm trợ lý số để thấy thêm lối tắt động"
+                    " · Đặt Panels làm trình khởi chạy mặc định (Cài đặt → Trình khởi chạy)" +
+                    " để hiện và mở đủ lối tắt động"
             }
         ) { picked ->
             val shortcut = picked.id.toIntOrNull()?.let { shortcuts.getOrNull(it) } ?: return@show

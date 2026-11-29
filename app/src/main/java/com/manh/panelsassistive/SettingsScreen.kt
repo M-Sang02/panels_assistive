@@ -2,6 +2,7 @@ package com.manh.panelsassistive
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.Settings
@@ -184,6 +185,18 @@ class SettingsScreen(private val activity: Activity) {
             activity.startActivity(Intent(activity, AdvancedSettingsActivity::class.java))
         }
 
+        addRow(
+            icon = "home",
+            title = "Trình khởi chạy",
+            subtitle = launcherSubtitle()
+        ) {
+            if (isDefaultHome()) {
+                activity.startActivity(Intent(activity, PanelsHomeActivity::class.java))
+            } else {
+                PanelsHomeActivity.openDefaultHomeSettings(activity)
+            }
+        }
+
         content.addView(emptyState)
         content.addView(footer)
 
@@ -192,6 +205,19 @@ class SettingsScreen(private val activity: Activity) {
             clipToPadding = false
             addView(content)
         }
+    }
+
+    private fun isDefaultHome(): Boolean = runCatching {
+        activity.packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            PackageManager.MATCH_DEFAULT_ONLY
+        )?.activityInfo?.packageName == activity.packageName
+    }.getOrDefault(false)
+
+    private fun launcherSubtitle(): String = if (isDefaultHome()) {
+        "Panels đang là màn hình chính · lối tắt động hiện đầy đủ"
+    } else {
+        "Chọn Panels thay launcher gốc để hiện và mở mọi lối tắt"
     }
 
     private fun searchField(onQuery: (String) -> Unit): FrameLayout {

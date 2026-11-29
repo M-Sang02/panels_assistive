@@ -3244,6 +3244,13 @@ object LauncherShortcut {
     private val infoCache = HashMap<String, List<ShortcutInfo>>()
     private val bitmapCache = HashMap<String, Bitmap>()
 
+    /** Drops cached shortcut info/artwork after the launcher role changes. */
+    @Synchronized
+    fun invalidateCache() {
+        infoCache.clear()
+        bitmapCache.clear()
+    }
+
     @Synchronized
     private fun shortcutsOf(context: Context, packageName: String): List<ShortcutInfo> =
         infoCache.getOrPut(packageName) { queryPackage(context, packageName) }
