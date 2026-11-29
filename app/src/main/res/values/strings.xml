@@ -124,7 +124,6 @@
     <string name="rename_panel">Rename panel</string>
     <string name="duplicate_panel">Duplicate panel</string>
     <string name="panel_duplicated">Created copy "%1$s"</string>
-    <string name="panel_actions">Panel actions</string>
     <string name="delete_panel">Delete panel</string>
     <string name="keep_one_panel">Keep at least one panel.</string>
     <string name="delete_panel_confirmation">Delete "%1$s" and its items?</string>
