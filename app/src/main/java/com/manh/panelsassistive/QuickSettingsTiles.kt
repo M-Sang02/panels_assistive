@@ -129,6 +129,7 @@ object QuickSettingsTiles {
             ActionDispatcher.FLASHLIGHT -> AppPrefs.flashlightEnabled(context)
             ActionDispatcher.TOGGLE_FLOAT_BALL -> AppPrefs.floatBallEnabled(context) && FloatBallService.running
             ActionDispatcher.BACKGROUND_RECORDING -> BackgroundRecordingService.isActive
+            ActionDispatcher.ROTATION_360 -> AppPrefs.rotationForcedMode(context) != null
             else -> true
         }
 
@@ -138,6 +139,7 @@ object QuickSettingsTiles {
             ActionDispatcher.EXPANSION_PANEL,
             ActionDispatcher.BRIGHTNESS_SLIDER,
             ActionDispatcher.MEDIA_VOLUME,
+            ActionDispatcher.ROTATION_360,
             ActionDispatcher.TOGGLE_FLOAT_BALL
         )
 }

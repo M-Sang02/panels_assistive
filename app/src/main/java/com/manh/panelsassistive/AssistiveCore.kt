@@ -41,6 +41,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
+import android.view.Surface
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
@@ -326,6 +327,9 @@ object AppPrefs {
     private const val KEY_RECORDING_EXTERNAL_SOURCE = "recording_external_source"
     private const val KEY_ASSISTANT_REPLACEMENT_ENABLED = "assistant_replacement_enabled"
     private const val KEY_ASSISTANT_REPLACEMENT_ACTION = "assistant_replacement_action"
+    private const val KEY_ROTATION_FORCED = "rotation_forced_mode"
+    private const val KEY_ROTATION_ORIGINAL_AUTO = "rotation_original_auto"
+    private const val KEY_ROTATION_ORIGINAL_USER = "rotation_original_user"
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
@@ -2716,6 +2720,37 @@ object AppPrefs {
         store(context).edit().putString(KEY_ASSISTANT_REPLACEMENT_ACTION, action).apply()
     }
 
+    /** Non-null while "Xoay 360 độ" holds a forced orientation. */
+    fun rotationForcedMode(context: Context): String? =
+        store(context).getString(KEY_ROTATION_FORCED, null)?.takeIf { it.isNotBlank() }
+
+    fun setRotationForcedMode(context: Context, mode: String?) {
+        store(context).edit().apply {
+            if (mode == null) remove(KEY_ROTATION_FORCED) else putString(KEY_ROTATION_FORCED, mode)
+        }.apply()
+    }
+
+    /** Device rotation values captured before the first lock; -1 means "not saved". */
+    fun rotationOriginalAuto(context: Context): Int =
+        store(context).getInt(KEY_ROTATION_ORIGINAL_AUTO, -1)
+
+    fun rotationOriginalUser(context: Context): Int =
+        store(context).getInt(KEY_ROTATION_ORIGINAL_USER, -1)
+
+    fun setRotationOriginal(context: Context, auto: Int, user: Int) {
+        store(context).edit()
+            .putInt(KEY_ROTATION_ORIGINAL_AUTO, auto)
+            .putInt(KEY_ROTATION_ORIGINAL_USER, user)
+            .apply()
+    }
+
+    fun clearRotationOriginal(context: Context) {
+        store(context).edit()
+            .remove(KEY_ROTATION_ORIGINAL_AUTO)
+            .remove(KEY_ROTATION_ORIGINAL_USER)
+            .apply()
+    }
+
     fun flashlightEnabled(context: Context) =
         store(context).getBoolean(KEY_FLASHLIGHT_ENABLED, false)
 
@@ -2799,6 +2834,7 @@ object ActionDispatcher {
     const val OPEN_SELECTED_APP = "open_selected_app"
     const val OPEN_SELECTED_SHORTCUT = "open_selected_shortcut"
     const val AUTO_ROTATION = "auto_rotation"
+    const val ROTATION_360 = "rotation_360"
     const val CIRCLE_SEARCH = "circle_search"
     const val NAV_GROUP = "navigation_group"
     const val NONE = "none"
@@ -2808,7 +2844,7 @@ object ActionDispatcher {
     private const val MAX_HIDE_MINUTES = 24 * 60
 
     private val QUICK_ACTION_IDS = setOf(
-        WIDGET_POPUP, BACKGROUND_RECORDING, FLASHLIGHT, AUTO_ROTATION, CIRCLE_SEARCH,
+        WIDGET_POPUP, BACKGROUND_RECORDING, FLASHLIGHT, AUTO_ROTATION, ROTATION_360, CIRCLE_SEARCH,
         NOTIFICATION_PANEL, NAV_BACK, NAV_HOME, NAV_RECENTS, CALL_ASSISTANT, OPEN_ASSISTANT_SETTINGS
     )
 
@@ -2832,6 +2868,7 @@ object ActionDispatcher {
         add(ActionChoice(BACKGROUND_RECORDING, context.getString(R.string.action_background_recording)))
         add(ActionChoice(FLASHLIGHT, context.getString(R.string.action_flashlight)))
         add(ActionChoice(AUTO_ROTATION, context.getString(R.string.action_auto_rotation)))
+        add(ActionChoice(ROTATION_360, context.getString(R.string.action_rotate_360)))
         add(ActionChoice(CIRCLE_SEARCH, context.getString(R.string.action_circle_search)))
         add(ActionChoice(OPEN_SELECTED_APP, context.getString(R.string.action_open_selected_app)))
         add(ActionChoice(OPEN_SELECTED_SHORTCUT, context.getString(R.string.action_open_selected_shortcut)))
@@ -3128,6 +3165,7 @@ object ActionDispatcher {
                 }
             }
             CIRCLE_SEARCH -> CircleSearch.trigger(context)
+            ROTATION_360 -> RotationController.trigger(context)
             TOGGLE_FLOAT_BALL -> {
                 if (FloatBallService.running && AppPrefs.floatBallEnabled(context)) {
                     FloatBallService.stop(context)
@@ -3194,6 +3232,173 @@ object ActionDispatcher {
             vibrator.vibrate(duration)
         }
     }
+}
+
+/**
+ * Screen-orientation controller shared by every action trigger (float ball,
+ * assistant replacement, gestures and the quick-settings tile).
+ *
+ * Android only lets an app force the *system* orientation through the
+ * WRITE_SETTINGS special access: ACCELEROMETER_ROTATION=0 pins the screen to
+ * USER_ROTATION, while ACCELEROMETER_ROTATION=1 hands it back to the sensor -
+ * the system-wide equivalent of SCREEN_ORIENTATION_FULL_SENSOR, which exists
+ * per activity only. The device's original pair is captured before the first
+ * lock so the next trigger can restore it exactly.
+ */
+object RotationController {
+    const val MODE_LANDSCAPE = "landscape"
+    const val MODE_PORTRAIT = "portrait"
+    const val MODE_REVERSE_LANDSCAPE = "reverse_landscape"
+    const val MODE_REVERSE_PORTRAIT = "reverse_portrait"
+    const val MODE_FULL = "full"
+
+    private class Option(
+        val mode: String,
+        val label: String,
+        val glyph: String,
+        /** USER_ROTATION to pin to; null means "leave it to the sensor". */
+        val rotation: Int?
+    )
+
+    private fun options(context: Context): List<Option> = listOf(
+        Option(MODE_LANDSCAPE, context.getString(R.string.rotation_landscape),
+            "rectangle-horizontal", Surface.ROTATION_90),
+        Option(MODE_PORTRAIT, context.getString(R.string.rotation_portrait),
+            "rectangle-vertical", Surface.ROTATION_0),
+        Option(MODE_REVERSE_LANDSCAPE, context.getString(R.string.rotation_reverse_landscape),
+            "rectangle-horizontal", Surface.ROTATION_270),
+        Option(MODE_REVERSE_PORTRAIT, context.getString(R.string.rotation_reverse_portrait),
+            "rectangle-vertical", Surface.ROTATION_180),
+        Option(MODE_FULL, context.getString(R.string.rotation_full_sensor),
+            "rotate-cw", null)
+    )
+
+    /** Entry point for every trigger: open the menu, or release the current lock. */
+    fun trigger(context: Context) {
+        if (AppPrefs.rotationForcedMode(context) != null) {
+            restore(context)
+            return
+        }
+        if (!Settings.canDrawOverlays(context)) {
+            Toast.makeText(context, R.string.rotation_overlay_required, Toast.LENGTH_LONG).show()
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        if (!Settings.System.canWrite(context)) {
+            // WRITE_SETTINGS is a special access granted from a system page.
+            Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        val current = currentMode(context)
+        GlassDialogs.showOverlay(
+            context = context,
+            title = context.getString(R.string.rotation_menu_title),
+            items = options(context).map { option ->
+                GlassDialogs.Item(
+                    id = option.mode,
+                    label = option.label,
+                    glyph = option.glyph,
+                    selected = option.mode == current
+                )
+            },
+            subtitle = context.getString(R.string.rotation_menu_hint),
+            windowType = overlayWindowType(),
+            searchable = false
+        ) { item -> apply(context, item.id) }
+    }
+
+    /** Mirrors the device's current rotation into one of the five menu entries. */
+    private fun currentMode(context: Context): String? = runCatching {
+        val resolver = context.contentResolver
+        val auto = Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        if (auto) {
+            MODE_FULL
+        } else {
+            when (Settings.System.getInt(resolver, Settings.System.USER_ROTATION, Surface.ROTATION_0)) {
+                Surface.ROTATION_90 -> MODE_LANDSCAPE
+                Surface.ROTATION_180 -> MODE_REVERSE_PORTRAIT
+                Surface.ROTATION_270 -> MODE_REVERSE_LANDSCAPE
+                else -> MODE_PORTRAIT
+            }
+        }
+    }.getOrNull()
+
+    private fun apply(context: Context, mode: String) {
+        val option = options(context).firstOrNull { it.mode == mode } ?: return
+        val resolver = context.contentResolver
+        if (AppPrefs.rotationForcedMode(context) == null) {
+            AppPrefs.setRotationOriginal(
+                context,
+                runCatching {
+                    Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+                }.getOrDefault(0),
+                runCatching {
+                    Settings.System.getInt(resolver, Settings.System.USER_ROTATION, -1)
+                }.getOrDefault(-1)
+            )
+        }
+        val written = runCatching {
+            Settings.System.putInt(
+                resolver,
+                Settings.System.ACCELEROMETER_ROTATION,
+                if (option.rotation == null) 1 else 0
+            ) && (option.rotation?.let {
+                Settings.System.putInt(resolver, Settings.System.USER_ROTATION, it)
+            } ?: true)
+        }.getOrDefault(false)
+        if (!written) {
+            Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
+            return
+        }
+        AppPrefs.setRotationForcedMode(context, mode)
+        Toast.makeText(context, option.label, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Puts back the accelerometer flag and rotation the device had before the lock. */
+    private fun restore(context: Context) {
+        if (!Settings.System.canWrite(context)) {
+            Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        val resolver = context.contentResolver
+        val auto = AppPrefs.rotationOriginalAuto(context)
+        val user = AppPrefs.rotationOriginalUser(context)
+        runCatching {
+            if (auto >= 0) {
+                Settings.System.putInt(resolver, Settings.System.ACCELEROMETER_ROTATION, auto)
+            }
+            if (user >= 0) {
+                Settings.System.putInt(resolver, Settings.System.USER_ROTATION, user)
+            }
+        }
+        AppPrefs.setRotationForcedMode(context, null)
+        AppPrefs.clearRotationOriginal(context)
+        Toast.makeText(context, R.string.rotation_restored, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The menu is hosted by an overlay window so it works without an activity. */
+    private fun overlayWindowType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
 }
 
 /**
