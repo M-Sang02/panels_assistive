@@ -22,6 +22,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 class GestureSettingsActivity : Activity() {
+    /** Set when the user leaves for accessibility settings; applied on return. */
+    private var pendingAccessibilityCommit: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = GlassUi.PAGE_COLOR
@@ -31,6 +34,13 @@ class GestureSettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val pending = pendingAccessibilityCommit
+        if (pending != null) {
+            pendingAccessibilityCommit = null
+            // Apply on return only when the permission was actually granted;
+            // a cancelled trip must not fire later on an unrelated resume.
+            if (AccessibilityActionService.isEnabled(this)) pending()
+        }
         render()
     }
 
@@ -47,16 +57,53 @@ class GestureSettingsActivity : Activity() {
             "Gán hành động cho chạm bóng nổi và nút trợ lý."
         ))
         root.addView(gestureCard())
-        root.addView(freeformActionCard())
         root.addView(customTapCard())
         root.addView(quickTileCard())
         root.addView(shortcutCard())
         root.addView(assistantCard())
+        root.addView(freeformActionCard())
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun gestureCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, getString(R.string.gestures_section)))
+    /**
+     * Glass card whose content stays collapsed behind an icon + title header;
+     * tapping the header expands or hides it again.
+     */
+    private fun collapsibleCard(
+        icon: String,
+        title: String,
+        build: LinearLayout.() -> Unit
+    ): LinearLayout = GlassUi.glassCard(this).apply {
+        val activity = this@GestureSettingsActivity
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            build()
+        }
+        val arrow = LucideGlyphView(activity, "chevron-down", GlassUi.TEXT_MUTED)
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            addView(GlassUi.iconTile(activity, icon, sizeDp = 34, glyphDp = 18))
+            addView(
+                label(title, 16, GlassUi.TEXT_PRIMARY, true).apply {
+                    setPadding(dp(10), 0, 0, 0)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(arrow, LinearLayout.LayoutParams(dp(18), dp(18)))
+            setOnClickListener {
+                val expand = body.visibility != View.VISIBLE
+                body.visibility = if (expand) View.VISIBLE else View.GONE
+                arrow.rotation = if (expand) 180f else 0f
+            }
+        })
+        addView(body)
+    }
+
+    private fun gestureCard(): LinearLayout = collapsibleCard("hand", getString(R.string.gestures_section)) {
         addView(hint("Chạm, chạm đôi, chạm ba và nhấn giữ trên bóng nổi."))
         addGestureSelector(Gesture.SINGLE_TAP, R.string.single_tap)
         addGestureSelector(Gesture.DOUBLE_TAP, R.string.double_tap)
@@ -86,8 +133,7 @@ class GestureSettingsActivity : Activity() {
      * Action-only freeform. Kept apart from the panel switches in the freeform
      * settings so changing it here never alters the widget/expansion panels.
      */
-    private fun freeformActionCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Cửa sổ tự do cho hành động"))
+    private fun freeformActionCard(): LinearLayout = collapsibleCard("app-window", "Cửa sổ tự do cho hành động") {
         addView(hint(
             "Chỉ áp dụng cho app/lối tắt được chọn cho thao tác bóng nổi hoặc thay trợ lý. " +
                 "Độc lập với cửa sổ tự do của bảng tiện ích/bảng mở rộng."
@@ -125,8 +171,7 @@ class GestureSettingsActivity : Activity() {
         }
     }
 
-    private fun customTapCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Cử chỉ chạm tuỳ chỉnh"))
+    private fun customTapCard(): LinearLayout = collapsibleCard("pointer", "Cử chỉ chạm tuỳ chỉnh") {
         addView(hint(
             "Thêm cử chỉ theo số lần chạm bóng nổi (từ 4 lần trở lên). Mỗi số lần chạm " +
                 "chỉ tạo được một cử chỉ; bấm X để xoá."
@@ -262,8 +307,7 @@ class GestureSettingsActivity : Activity() {
         }
     }
 
-    private fun quickTileCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Cài đặt nhanh"))
+    private fun quickTileCard(): LinearLayout = collapsibleCard("grid-2x2", "Cài đặt nhanh") {
         addView(hint(
             "Tạo một ô trong bảng cài đặt nhanh. Icon của ô lấy theo hành động 1; " +
                 "chạm để chạy hành động 1, nhấn giữ để chạy hành động 2."
@@ -300,8 +344,7 @@ class GestureSettingsActivity : Activity() {
         ))
     }
 
-    private fun shortcutCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, "Lối tắt màn hình chính"))
+    private fun shortcutCard(): LinearLayout = collapsibleCard("star", "Lối tắt màn hình chính") {
         addView(hint(
             "Chọn một tính năng như khi gán thao tác bóng nổi, sau đó ghim lối tắt ra màn " +
                 "hình chính — launcher sẽ hỏi xác nhận trước khi thêm. Nhấn giữ icon ứng " +
@@ -331,7 +374,21 @@ class GestureSettingsActivity : Activity() {
             "Tính năng chạy khi chạm lối tắt"
         ) { picked ->
             val choice = actions.firstOrNull { it.id == picked.id } ?: return@show
-            pinShortcut(choice)
+            if (choice.id == ActionDispatcher.ROTATION_360) {
+                // The rotation entry is a group: finish choosing the direction
+                // before the shortcut is pinned.
+                ActionDispatcher.pickRotationMode(this, null) { mode ->
+                    val id = ActionDispatcher.rotationId(mode)
+                    pinShortcut(
+                        ActionChoice(
+                            id,
+                            ActionDispatcher.rotationLabel(this, id) ?: choice.label
+                        )
+                    )
+                }
+            } else {
+                pinShortcut(choice)
+            }
         }
     }
 
@@ -341,6 +398,7 @@ class GestureSettingsActivity : Activity() {
             Toast.makeText(this, "Lối tắt cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
             return
         }
+        HideFromRecents.beginExternalResult()
         val manager = getSystemService(ShortcutManager::class.java)
         if (manager == null || !manager.isRequestPinShortcutSupported) {
             Toast.makeText(
@@ -373,8 +431,7 @@ class GestureSettingsActivity : Activity() {
         ).show()
     }
 
-    private fun assistantCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        addView(GlassUi.cardTitle(this@GestureSettingsActivity, getString(R.string.assistant_replacement_section)))
+    private fun assistantCard(): LinearLayout = collapsibleCard("sparkles", getString(R.string.assistant_replacement_section)) {
         addView(hint(getString(R.string.assistant_replacement_description)))
         val held = isAssistantRoleHeld()
         val replacementEnabled = AppPrefs.assistantReplacementEnabled(this@GestureSettingsActivity)
@@ -519,6 +576,9 @@ class GestureSettingsActivity : Activity() {
                         .setMessage(R.string.accessibility_required_message)
                         .setNegativeButton(android.R.string.cancel, null)
                         .setPositiveButton(R.string.open_accessibility_settings) { _, _ ->
+                            // Apply the choice automatically once the user returns
+                            // from accessibility settings instead of asking again.
+                            pendingAccessibilityCommit = { onCommit(choice) }
                             ActionDispatcher.openAccessibilitySettings(this)
                         }
                         .show()

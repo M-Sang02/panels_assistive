@@ -3076,6 +3076,7 @@ object ActionDispatcher {
     }
 
     fun openAssistantSettings(context: Context) {
+        HideFromRecents.beginExternalResult()
         val actions = listOf(
             Settings.ACTION_VOICE_INPUT_SETTINGS,
             Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS
@@ -3255,6 +3256,7 @@ object ActionDispatcher {
     }
 
     fun openAccessibilitySettings(context: Context) {
+        HideFromRecents.beginExternalResult()
         context.startActivity(
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -3561,6 +3563,7 @@ object RotationController {
 
     private fun guideOverlay(context: Context) {
         Toast.makeText(context, R.string.rotation_overlay_required, Toast.LENGTH_LONG).show()
+        HideFromRecents.beginExternalResult()
         context.startActivity(
             Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -3571,6 +3574,7 @@ object RotationController {
 
     private fun guideWriteSettings(context: Context) {
         Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
+        HideFromRecents.beginExternalResult()
         context.startActivity(
             Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
                 .setData(Uri.parse("package:${context.packageName}"))
@@ -4323,6 +4327,10 @@ object HideFromRecents {
                     // overview before its snapshot is taken.
                     setExcluded(activity, true)
                     if (awaitingExternalResult) return
+                    // Sub-screens keep the task alive: finishing them on pause is
+                    // what kicked the user out of a settings tab whenever a system
+                    // screen (permissions, accessibility, widget pin) was opened.
+                    if (activity !is MainActivity) return
                     val runnable = Runnable {
                         pendingHide = null
                         if (resumed.get() > 0) return@Runnable

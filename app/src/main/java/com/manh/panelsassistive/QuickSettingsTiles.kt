@@ -60,6 +60,7 @@ object QuickSettingsTiles {
         label: String,
         icon: Icon
     ) {
+        HideFromRecents.beginExternalResult()
         val statusBarManager = context.getSystemService(StatusBarManager::class.java)
         if (statusBarManager == null) {
             Toast.makeText(context, R.string.tile_request_unavailable, Toast.LENGTH_LONG).show()

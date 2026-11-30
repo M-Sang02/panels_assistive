@@ -510,6 +510,7 @@ class WidgetSettingsActivity : Activity() {
     }
 
     private fun requestPin(manager: AppWidgetManager, provider: Class<*>) {
+        HideFromRecents.beginExternalResult()
         val requested = try {
             manager.requestPinAppWidget(ComponentName(this, provider), null, null)
         } catch (error: IllegalStateException) {

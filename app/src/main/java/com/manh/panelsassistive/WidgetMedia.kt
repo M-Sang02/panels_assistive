@@ -49,6 +49,7 @@ object WidgetMedia {
     }
 
     fun openNotificationAccess(context: Context) {
+        HideFromRecents.beginExternalResult()
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Jump straight to our own toggle when the ROM supports it.

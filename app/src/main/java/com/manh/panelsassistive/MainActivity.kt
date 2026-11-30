@@ -32,6 +32,7 @@ class MainActivity : Activity() {
         ) {
             intent.removeExtra(EXTRA_REQUEST_OVERLAY_PERMISSION)
             AppPrefs.setPendingOverlayEnable(this, true)
+            HideFromRecents.beginExternalResult()
             startActivity(
                 android.content.Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
             if (checkSelfPermission(android.Manifest.permission.CAMERA) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
+                HideFromRecents.beginExternalResult()
                 requestPermissions(arrayOf(android.Manifest.permission.CAMERA), REQUEST_CAMERA)
             } else {
                 runTorchAfterPermission()
@@ -186,6 +188,7 @@ class MainActivity : Activity() {
             val roleManager = getSystemService(RoleManager::class.java)
             if (roleManager?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) {
                 try {
+                    HideFromRecents.beginExternalResult()
                     startActivityForResult(
                         roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
                         REQUEST_ASSISTANT_ROLE
@@ -220,7 +223,12 @@ class MainActivity : Activity() {
 
     fun requestRecordingPermission() {
         val missing = recordingPermissions()
-        if (missing.isNotEmpty()) requestPermissions(missing, REQUEST_RECORDING_PERMISSION)
+        if (missing.isNotEmpty()) {
+            // The system permission screen pauses this activity: keep the
+            // task alive so the user returns to the settings tab.
+            HideFromRecents.beginExternalResult()
+            requestPermissions(missing, REQUEST_RECORDING_PERMISSION)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -307,6 +315,7 @@ class MainActivity : Activity() {
                         FloatBallService.start(this)
                     } else {
                         AppPrefs.setPendingOverlayEnable(this, true)
+                        HideFromRecents.beginExternalResult()
                         startActivity(
                             Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -337,6 +346,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
+            HideFromRecents.beginExternalResult()
             requestPermissions(
                 arrayOf(android.Manifest.permission.RECORD_AUDIO),
                 REQUEST_RECORDING_PERMISSION
@@ -350,6 +360,7 @@ class MainActivity : Activity() {
                 Toast.makeText(this, R.string.recording_overlay_permission_required, Toast.LENGTH_LONG).show()
             } else {
                 intent.putExtra(EXTRA_RECORDING_OVERLAY_REQUESTED, true)
+                HideFromRecents.beginExternalResult()
                 startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,

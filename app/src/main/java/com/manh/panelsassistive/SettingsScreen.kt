@@ -1,9 +1,14 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.provider.Settings
 import android.text.Editable
@@ -17,6 +22,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.text.Normalizer
 
 class SettingsScreen(private val activity: Activity) {
@@ -67,6 +73,10 @@ class SettingsScreen(private val activity: Activity) {
             setPadding(0, dp(6), 0, dp(4))
         })
         content.addView(label(activity.getString(R.string.settings_subtitle), 14, GlassUi.TEXT_SECONDARY))
+        content.addView(PermissionGuide.shortcutCard(activity), LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(12) })
         PermissionGuide.card(activity)?.let {
             content.addView(it, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -357,7 +367,7 @@ class SettingsScreen(private val activity: Activity) {
             sheet.content.addView(hint)
             sheet.content.addView(GlassUi.actionButton(activity, "Mở cài đặt trợ năng") {
                 sheet.dismiss()
-                activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                ActionDispatcher.openAccessibilitySettings(activity)
             })
         }
         val packageManager = activity.packageManager
@@ -482,10 +492,13 @@ object PermissionGuide {
                 "Thẻ điều khiển bóng nổi và ghi âm",
                 activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
                     PackageManager.PERMISSION_GRANTED,
-                { it.requestPermissions(
-                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                    REQUEST_NOTIFICATIONS
-                ) }
+                { item ->
+                    HideFromRecents.beginExternalResult()
+                    item.requestPermissions(
+                        arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                        REQUEST_NOTIFICATIONS
+                    )
+                }
             ))
         }
         add(Item(
@@ -502,50 +515,155 @@ object PermissionGuide {
         if (missing.isEmpty()) return null
         return GlassUi.glassCard(activity).apply {
             addView(GlassUi.cardTitle(activity, "Cấp quyền"))
-            addView(TextView(activity).apply {
-                text = "Một số tính năng chưa chạy cho tới khi các quyền dưới đây được cấp."
-                textSize = 12f
-                setTextColor(GlassUi.TEXT_MUTED)
-                setPadding(0, GlassUi.dp(activity, 4), 0, GlassUi.dp(activity, 6))
-            })
+            addView(subtitle(activity, "Một số tính năng chưa chạy cho tới khi các quyền dưới đây được cấp."))
             missing.forEach { item ->
-                addView(LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(
-                        GlassUi.dp(activity, 10), GlassUi.dp(activity, 10),
-                        GlassUi.dp(activity, 6), GlassUi.dp(activity, 10)
-                    )
-                    background = GlassUi.glassSurface(activity, 14)
-                    isClickable = true
-                    isFocusable = true
-                    addView(GlassUi.iconTile(activity, item.icon, sizeDp = 34, glyphDp = 18))
-                    addView(LinearLayout(activity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        setPadding(GlassUi.dp(activity, 10), 0, GlassUi.dp(activity, 6), 0)
-                        addView(TextView(activity).apply {
-                            text = item.title
-                            textSize = 14f
-                            setTextColor(GlassUi.TEXT_PRIMARY)
-                        })
-                        addView(TextView(activity).apply {
-                            text = item.detail
-                            textSize = 11f
-                            setTextColor(GlassUi.TEXT_MUTED)
-                            setPadding(0, GlassUi.dp(activity, 2), 0, 0)
-                        })
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    addView(
-                        LucideGlyphView(activity, "chevron-right", GlassUi.ACCENT),
-                        LinearLayout.LayoutParams(GlassUi.dp(activity, 16), GlassUi.dp(activity, 16))
-                    )
-                    setOnClickListener { item.open(activity) }
-                }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = GlassUi.dp(activity, 8) })
+                addView(row(activity, item.icon, item.title, item.detail) { item.open(it) }, rowParams(activity))
             }
         }
+    }
+
+    /** Home-screen extras, kept above the permission list for quick access. */
+    fun shortcutCard(activity: Activity): View = GlassUi.glassCard(activity).apply {
+        addView(GlassUi.cardTitle(activity, "Lối tắt nhanh"))
+        addView(subtitle(activity, "Ghim lối tắt bóng nổi, widget nhạc hoặc thêm ô cài đặt nhanh."))
+        shortcuts().forEach { item ->
+            addView(row(activity, item.icon, item.title, item.detail) { item.open(it) }, rowParams(activity))
+        }
+    }
+
+    private fun shortcuts(): List<Item> = listOf(
+        Item(
+            "hand", "Lối tắt bóng nổi",
+            "Ghim nút Bật/tắt bóng nổi ra màn hình chính", true,
+            ::pinFloatBallShortcut
+        ),
+        Item(
+            "music", "Widget nhạc",
+            "Ghim widget nhạc 2×2 ra màn hình chính", true,
+            ::pinMusicWidget
+        ),
+        Item(
+            "grid-2x2", "Ô cài đặt nhanh",
+            "Thêm ô chạy thao tác nhanh vào bảng cài đặt nhanh", true,
+            { QuickSettingsTiles.requestAddQuickAction(it) }
+        )
+    )
+
+    private fun row(
+        activity: Activity,
+        icon: String,
+        title: String,
+        detail: String,
+        onClick: (Activity) -> Unit
+    ): View = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(
+            GlassUi.dp(activity, 10), GlassUi.dp(activity, 10),
+            GlassUi.dp(activity, 6), GlassUi.dp(activity, 10)
+        )
+        background = GlassUi.glassSurface(activity, 14)
+        isClickable = true
+        isFocusable = true
+        addView(GlassUi.iconTile(activity, icon, sizeDp = 34, glyphDp = 18))
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(GlassUi.dp(activity, 10), 0, GlassUi.dp(activity, 6), 0)
+            addView(TextView(activity).apply {
+                text = title
+                textSize = 14f
+                setTextColor(GlassUi.TEXT_PRIMARY)
+            })
+            addView(TextView(activity).apply {
+                text = detail
+                textSize = 11f
+                setTextColor(GlassUi.TEXT_MUTED)
+                setPadding(0, GlassUi.dp(activity, 2), 0, 0)
+            })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            LucideGlyphView(activity, "chevron-right", GlassUi.ACCENT),
+            LinearLayout.LayoutParams(GlassUi.dp(activity, 16), GlassUi.dp(activity, 16))
+        )
+        setOnClickListener { onClick(activity) }
+    }
+
+    private fun subtitle(activity: Activity, text: String): TextView = TextView(activity).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(GlassUi.TEXT_MUTED)
+        setPadding(0, GlassUi.dp(activity, 4), 0, GlassUi.dp(activity, 6))
+    }
+
+    private fun rowParams(activity: Activity): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = GlassUi.dp(activity, 8) }
+
+    /** Dynamic launcher shortcut that toggles the float ball. */
+    private fun pinFloatBallShortcut(activity: Activity) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            Toast.makeText(activity, "Lối tắt cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val manager = activity.getSystemService(ShortcutManager::class.java)
+        if (manager == null || !manager.isRequestPinShortcutSupported) {
+            Toast.makeText(
+                activity,
+                "Launcher này không hỗ trợ ghim lối tắt trực tiếp.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        HideFromRecents.beginExternalResult()
+        val action = ActionDispatcher.TOGGLE_FLOAT_BALL
+        val label = QuickSettingsTiles.actionLabel(activity, action) ?: "Bóng nổi"
+        val shortcut = ShortcutInfo.Builder(activity, "float_ball_" + System.currentTimeMillis())
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(Icon.createWithBitmap(GlassUi.shortcutIcon(activity, action)))
+            .setIntent(Intent(activity, QuickTileActionsActivity::class.java).apply {
+                this.action = Intent.ACTION_VIEW
+                putExtra(MainActivity.EXTRA_SHORTCUT_ACTION, action)
+            })
+            .build()
+        val requested = runCatching { manager.requestPinShortcut(shortcut, null) }
+            .getOrDefault(false)
+        Toast.makeText(
+            activity,
+            if (requested) "Xác nhận thêm lối tắt trên màn hình chính."
+            else "Không tạo được lối tắt lúc này.",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun pinMusicWidget(activity: Activity) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            Toast.makeText(activity, "Widget cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val manager = activity.getSystemService(AppWidgetManager::class.java)
+        if (manager == null || !manager.isRequestPinAppWidgetSupported) {
+            Toast.makeText(
+                activity,
+                "Launcher này không hỗ trợ thêm trực tiếp. Hãy nhấn giữ màn hình chính → Widget → Panels Assistive.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        HideFromRecents.beginExternalResult()
+        val requested = runCatching {
+            manager.requestPinAppWidget(
+                ComponentName(activity, GlassMusicWidget::class.java), null, null
+            )
+        }.getOrDefault(false)
+        Toast.makeText(
+            activity,
+            if (requested) "Xác nhận thêm widget trên màn hình chính."
+            else "Không thể thêm widget lúc này.",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun hasNotificationAccess(activity: Activity): Boolean = runCatching {
@@ -565,6 +683,7 @@ object PermissionGuide {
     }.getOrDefault(false)
 
     private fun openOverlay(activity: Activity) {
+        HideFromRecents.beginExternalResult()
         activity.startActivity(
             Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -574,6 +693,7 @@ object PermissionGuide {
     }
 
     private fun openWriteSettings(activity: Activity) {
+        HideFromRecents.beginExternalResult()
         runCatching {
             activity.startActivity(
                 Intent(
@@ -587,6 +707,7 @@ object PermissionGuide {
     }
 
     private fun openNotificationAccess(activity: Activity) {
+        HideFromRecents.beginExternalResult()
         runCatching {
             activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }.onFailure {
@@ -595,6 +716,7 @@ object PermissionGuide {
     }
 
     private fun openBatteryOptimization(activity: Activity) {
+        HideFromRecents.beginExternalResult()
         val direct = Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             Uri.parse("package:${activity.packageName}")
