@@ -211,7 +211,7 @@
     <string name="action_auto_rotation">Bật/tắt tự động xoay</string>
     <string name="action_rotate_360">Xoay 360 độ</string>
     <string name="rotation_menu_title">Xoay 360 độ</string>
-    <string name="rotation_menu_hint">Chọn một hướng cố định, hoặc xoay tự do theo cả 4 hướng. Lựa chọn được ghi nhớ cho lần chạm sau.</string>
+    <string name="rotation_menu_hint">Chọn một hướng cố định, hoặc xoay tự do theo cả 4 hướng. Lựa chọn được ghi nhớ; chạm lại vào Xoay 360 độ để tắt.</string>
     <string name="rotation_landscape">Ngang</string>
     <string name="rotation_portrait">Dọc</string>
     <string name="rotation_reverse_landscape">Ngang đảo ngược</string>
@@ -221,14 +221,6 @@
     <string name="rotation_write_settings_required">Cần cấp quyền sửa cài đặt hệ thống để bật lại xoay tự động và khôi phục hướng ban đầu.</string>
     <string name="rotation_failed">Không đổi được hướng màn hình — kiểm tra quyền "Hiển thị trên ứng dụng khác" và "Sửa cài đặt hệ thống".</string>
     <string name="rotation_restored">Đã trả hướng xoay về như ban đầu.</string>
-    <string name="rotation_settings_title">Xoay màn hình 360 độ</string>
-    <string name="rotation_settings_hint">Chạm hành động Xoay 360 độ sẽ áp dụng ngay chế độ đã lưu. Chọn chế độ bên dưới; chạm hành động lần nữa để tắt và trả hướng xoay như cũ.</string>
-    <string name="rotation_saved_mode">Chế độ đã lưu</string>
-    <string name="rotation_saved_none">Chưa chọn — lần chạm đầu sẽ mở bảng chọn</string>
-    <string name="rotation_always_ask">Luôn mở bảng chọn khi chạm</string>
-    <string name="rotation_turn_off">Tắt ép hướng</string>
-    <string name="rotation_status_active">Đang ép: %1$s</string>
-    <string name="rotation_overlay_hint">Ép xoay dùng một cửa sổ phủ vô hình nên áp dụng cả màn hình chính và app khác, duy trì khi Panels còn chạy.</string>
     <string name="rotation_shizuku_section">Xoay 360° — dự phòng Shizuku</string>
     <string name="rotation_shizuku_description">Ép xoay dùng cửa sổ phủ và không cần Shizuku. Nếu ROM bỏ qua cách này hoặc chặn 180°, bật dự phòng tại đây: chỉ gửi một lệnh shell khi cách phủ thất bại.</string>
     <string name="rotation_use_shizuku">Dùng Shizuku dự phòng</string>

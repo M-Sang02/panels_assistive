@@ -5,6 +5,12 @@ Reference only — no XGesture source code copied.
 The app has no third-party runtime libraries. Gradle's wrapper JAR is included
 only as build tooling.
 
+## Modern Rotation Control (behaviour reference only)
+- The screen-rotation forcing behaviour (guard overlay window plus the fallback
+  user-rotation lock) was reimplemented after studying Modern Rotation Control
+  1.17.0 (AGPL-3.0). No source code was copied.
+- Project: https://github.com/Caceresenzo/modern-rotation-control
+
 ## Lucide icon font
 - `app/src/main/res/font/lucide.ttf` and `app/src/main/assets/lucide_icons.tsv` are sourced from the Lucide icon library as packaged by XGesture 1.66.0.
 - Lucide icons are distributed under the ISC License. Project: https://lucide.dev/

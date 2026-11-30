@@ -334,7 +334,6 @@ object AppPrefs {
     private const val KEY_ROTATION_ORIGINAL_AUTO = "rotation_original_auto"
     private const val KEY_ROTATION_ORIGINAL_USER = "rotation_original_user"
     private const val KEY_ROTATION_LAST_MODE = "rotation_last_mode"
-    private const val KEY_ROTATION_ALWAYS_ASK = "rotation_always_ask"
     private const val KEY_ROTATION_SHIZUKU_FALLBACK = "rotation_shizuku_fallback"
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
@@ -2757,7 +2756,7 @@ object AppPrefs {
             .apply()
     }
 
-    /** Last mode picked for "Xoay 360 độ"; taps re-apply it without the menu. */
+    /** Last mode picked for "Xoay 360 độ"; shown as the menu's default choice. */
     fun rotationLastMode(context: Context): String? =
         store(context).getString(KEY_ROTATION_LAST_MODE, null)?.takeIf { it.isNotBlank() }
 
@@ -2765,13 +2764,6 @@ object AppPrefs {
         store(context).edit().apply {
             if (mode == null) remove(KEY_ROTATION_LAST_MODE) else putString(KEY_ROTATION_LAST_MODE, mode)
         }.apply()
-    }
-
-    fun rotationAlwaysAsk(context: Context): Boolean =
-        store(context).getBoolean(KEY_ROTATION_ALWAYS_ASK, false)
-
-    fun setRotationAlwaysAsk(context: Context, value: Boolean) {
-        store(context).edit().putBoolean(KEY_ROTATION_ALWAYS_ASK, value).apply()
     }
 
     /** Optional second attempt for ROMs that ignore the guard overlay. */
@@ -3281,8 +3273,8 @@ object ActionDispatcher {
  * sent as a second attempt. The original accelerometer/user pair is captured
  * before the first lock so the next trigger can restore it exactly.
  *
- * The first tap opens the picker; the choice is remembered so later taps apply
- * it directly, and tapping while a mode is forced releases it.
+ * Every tap opens the picker, with the remembered mode highlighted; tapping
+ * again while a mode is forced releases it, so the action toggles on/off.
  */
 object RotationController {
     const val MODE_LANDSCAPE = "landscape"
@@ -3322,15 +3314,10 @@ object RotationController {
     fun label(context: Context, mode: String?): String? =
         options(context).firstOrNull { it.mode == mode }?.label
 
-    /** Entry point for every trigger: apply the remembered mode, or open the menu. */
+    /** Entry point for every trigger: toggle off, otherwise open the menu. */
     fun trigger(context: Context) {
         if (AppPrefs.rotationForcedMode(context) != null) {
             forceOff(context)
-            return
-        }
-        val last = AppPrefs.rotationLastMode(context)
-        if (last != null && !AppPrefs.rotationAlwaysAsk(context)) {
-            applyMode(context, last)
             return
         }
         if (!Settings.canDrawOverlays(context)) {
@@ -3371,7 +3358,7 @@ object RotationController {
         }
     }.getOrNull()
 
-    /** Applies a mode right away; also used by the rotation card in settings. */
+    /** Applies a mode right away. */
     fun applyMode(context: Context, mode: String) {
         val option = options(context).firstOrNull { it.mode == mode } ?: return
         if (AppPrefs.rotationForcedMode(context) == null) captureOriginal(context)
@@ -3395,7 +3382,17 @@ object RotationController {
             // Mirror Modern Rotation Control: keep the sensor flag on while the
             // guard window dictates the display orientation.
             if (Settings.System.canWrite(context)) {
-                writeInt(context, Settings.System.ACCELEROMETER_ROTATION, 1)
+                val reversePortrait = option.rotation == Surface.ROTATION_180
+                writeInt(
+                    context,
+                    Settings.System.ACCELEROMETER_ROTATION,
+                    if (reversePortrait) 0 else 1
+                )
+                // Many ROMs filter 180° out of overlay orientation requests while
+                // the sensor is free, so lock the user rotation as a second channel.
+                if (reversePortrait) {
+                    writeInt(context, Settings.System.USER_ROTATION, Surface.ROTATION_180)
+                }
             }
         }
         AppPrefs.setRotationForcedMode(context, mode)
