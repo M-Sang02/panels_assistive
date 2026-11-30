@@ -549,8 +549,14 @@ object PermissionGuide {
     }
 
     private fun hasNotificationAccess(activity: Activity): Boolean = runCatching {
-        activity.getSystemService(android.app.NotificationManager::class.java)
-            ?.enabledListenerPackages?.contains(activity.packageName) == true
+        val flat = Settings.Secure.getString(
+            activity.contentResolver,
+            "enabled_notification_listeners"
+        )
+        flat?.split(':')?.any { component ->
+            android.content.ComponentName.unflattenFromString(component)?.packageName ==
+                activity.packageName
+        } == true
     }.getOrDefault(false)
 
     private fun ignoresBatteryOptimization(activity: Activity): Boolean = runCatching {
