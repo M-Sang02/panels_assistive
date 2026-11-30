@@ -20,7 +20,7 @@ class ActionGlyphView(
             ActionDispatcher.BRIGHTNESS_SLIDER -> "sun"
             ActionDispatcher.MEDIA_VOLUME -> "volume-2"
             ActionDispatcher.AUTO_ROTATION -> "smartphone"
-            ActionDispatcher.ROTATION_360 -> "rotate-cw"
+            ActionDispatcher.ROTATION_360 -> "refresh-cw"
             ActionDispatcher.CIRCLE_SEARCH -> "scan-search"
             ActionDispatcher.NOTIFICATION_PANEL -> "bell"
             ActionDispatcher.NAV_BACK -> "arrow-left"

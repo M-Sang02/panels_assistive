@@ -9,6 +9,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
@@ -17,6 +18,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -42,6 +44,7 @@ import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.Surface
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
@@ -330,6 +333,9 @@ object AppPrefs {
     private const val KEY_ROTATION_FORCED = "rotation_forced_mode"
     private const val KEY_ROTATION_ORIGINAL_AUTO = "rotation_original_auto"
     private const val KEY_ROTATION_ORIGINAL_USER = "rotation_original_user"
+    private const val KEY_ROTATION_LAST_MODE = "rotation_last_mode"
+    private const val KEY_ROTATION_ALWAYS_ASK = "rotation_always_ask"
+    private const val KEY_ROTATION_SHIZUKU_FALLBACK = "rotation_shizuku_fallback"
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
@@ -2751,6 +2757,31 @@ object AppPrefs {
             .apply()
     }
 
+    /** Last mode picked for "Xoay 360 độ"; taps re-apply it without the menu. */
+    fun rotationLastMode(context: Context): String? =
+        store(context).getString(KEY_ROTATION_LAST_MODE, null)?.takeIf { it.isNotBlank() }
+
+    fun setRotationLastMode(context: Context, mode: String?) {
+        store(context).edit().apply {
+            if (mode == null) remove(KEY_ROTATION_LAST_MODE) else putString(KEY_ROTATION_LAST_MODE, mode)
+        }.apply()
+    }
+
+    fun rotationAlwaysAsk(context: Context): Boolean =
+        store(context).getBoolean(KEY_ROTATION_ALWAYS_ASK, false)
+
+    fun setRotationAlwaysAsk(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_ROTATION_ALWAYS_ASK, value).apply()
+    }
+
+    /** Optional second attempt for ROMs that ignore the guard overlay. */
+    fun rotationShizukuFallback(context: Context): Boolean =
+        store(context).getBoolean(KEY_ROTATION_SHIZUKU_FALLBACK, false)
+
+    fun setRotationShizukuFallback(context: Context, value: Boolean) {
+        store(context).edit().putBoolean(KEY_ROTATION_SHIZUKU_FALLBACK, value).apply()
+    }
+
     fun flashlightEnabled(context: Context) =
         store(context).getBoolean(KEY_FLASHLIGHT_ENABLED, false)
 
@@ -3238,12 +3269,20 @@ object ActionDispatcher {
  * Screen-orientation controller shared by every action trigger (float ball,
  * assistant replacement, gestures and the quick-settings tile).
  *
- * Android only lets an app force the *system* orientation through the
- * WRITE_SETTINGS special access: ACCELEROMETER_ROTATION=0 pins the screen to
- * USER_ROTATION, while ACCELEROMETER_ROTATION=1 hands it back to the sensor -
- * the system-wide equivalent of SCREEN_ORIENTATION_FULL_SENSOR, which exists
- * per activity only. The device's original pair is captured before the first
- * lock so the next trigger can restore it exactly.
+ * Fixed directions are forced with the same trick Modern Rotation Control uses:
+ * a zero-size, non-touchable TYPE_APPLICATION_OVERLAY window whose
+ * screenOrientation becomes the display orientation for every window beneath
+ * it. That needs only SYSTEM_ALERT_WINDOW - no Shizuku and no accessibility -
+ * and it overrides launchers and apps that lock their own orientation.
+ * "Xoay 360" simply drops the window and hands rotation back to the sensor.
+ *
+ * If the ROM ignores that window and the user enabled the optional Shizuku
+ * fallback in Advanced settings, one `wm user-rotation lock` shell command is
+ * sent as a second attempt. The original accelerometer/user pair is captured
+ * before the first lock so the next trigger can restore it exactly.
+ *
+ * The first tap opens the picker; the choice is remembered so later taps apply
+ * it directly, and tapping while a mode is forced releases it.
  */
 object RotationController {
     const val MODE_LANDSCAPE = "landscape"
@@ -3252,54 +3291,53 @@ object RotationController {
     const val MODE_REVERSE_PORTRAIT = "reverse_portrait"
     const val MODE_FULL = "full"
 
-    private class Option(
+    /** Guard window kept alive while a fixed direction is forced. */
+    private var forcedView: View? = null
+    private var forcedWindowManager: WindowManager? = null
+
+    class Option internal constructor(
         val mode: String,
         val label: String,
         val glyph: String,
-        /** USER_ROTATION to pin to; null means "leave it to the sensor". */
-        val rotation: Int?
+        /** Surface rotation used for verification; null means "leave it to the sensor". */
+        val rotation: Int?,
+        /** ActivityInfo orientation carried by the guard overlay window. */
+        val orientation: Int
     )
 
-    private fun options(context: Context): List<Option> = listOf(
+    // Reverse variants carry a rotation arrow so "screen turned over" is obvious.
+    fun options(context: Context): List<Option> = listOf(
         Option(MODE_LANDSCAPE, context.getString(R.string.rotation_landscape),
-            "rectangle-horizontal", Surface.ROTATION_90),
+            "rotate-cw", Surface.ROTATION_90, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
         Option(MODE_PORTRAIT, context.getString(R.string.rotation_portrait),
-            "rectangle-vertical", Surface.ROTATION_0),
+            "rectangle-vertical", Surface.ROTATION_0, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
         Option(MODE_REVERSE_LANDSCAPE, context.getString(R.string.rotation_reverse_landscape),
-            "rectangle-horizontal", Surface.ROTATION_270),
+            "rotate-ccw", Surface.ROTATION_270, ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE),
         Option(MODE_REVERSE_PORTRAIT, context.getString(R.string.rotation_reverse_portrait),
-            "rectangle-vertical", Surface.ROTATION_180),
+            "rotate-ccw-square", Surface.ROTATION_180, ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT),
         Option(MODE_FULL, context.getString(R.string.rotation_full_sensor),
-            "rotate-cw", null)
+            "refresh-cw", null, ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR)
     )
 
-    /** Entry point for every trigger: open the menu, or release the current lock. */
+    fun label(context: Context, mode: String?): String? =
+        options(context).firstOrNull { it.mode == mode }?.label
+
+    /** Entry point for every trigger: apply the remembered mode, or open the menu. */
     fun trigger(context: Context) {
         if (AppPrefs.rotationForcedMode(context) != null) {
-            restore(context)
+            forceOff(context)
+            return
+        }
+        val last = AppPrefs.rotationLastMode(context)
+        if (last != null && !AppPrefs.rotationAlwaysAsk(context)) {
+            applyMode(context, last)
             return
         }
         if (!Settings.canDrawOverlays(context)) {
-            Toast.makeText(context, R.string.rotation_overlay_required, Toast.LENGTH_LONG).show()
-            context.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            guideOverlay(context)
             return
         }
-        if (!Settings.System.canWrite(context)) {
-            // WRITE_SETTINGS is a special access granted from a system page.
-            Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
-                    .setData(Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            return
-        }
-        val current = currentMode(context)
+        val current = AppPrefs.rotationLastMode(context) ?: currentMode(context)
         GlassDialogs.showOverlay(
             context = context,
             title = context.getString(R.string.rotation_menu_title),
@@ -3314,7 +3352,7 @@ object RotationController {
             subtitle = context.getString(R.string.rotation_menu_hint),
             windowType = overlayWindowType(),
             searchable = false
-        ) { item -> apply(context, item.id) }
+        ) { item -> applyMode(context, item.id) }
     }
 
     /** Mirrors the device's current rotation into one of the five menu entries. */
@@ -3333,62 +3371,165 @@ object RotationController {
         }
     }.getOrNull()
 
-    private fun apply(context: Context, mode: String) {
+    /** Applies a mode right away; also used by the rotation card in settings. */
+    fun applyMode(context: Context, mode: String) {
         val option = options(context).firstOrNull { it.mode == mode } ?: return
-        val resolver = context.contentResolver
-        if (AppPrefs.rotationForcedMode(context) == null) {
-            AppPrefs.setRotationOriginal(
-                context,
-                runCatching {
-                    Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 0)
-                }.getOrDefault(0),
-                runCatching {
-                    Settings.System.getInt(resolver, Settings.System.USER_ROTATION, -1)
-                }.getOrDefault(-1)
-            )
-        }
-        val written = runCatching {
-            Settings.System.putInt(
-                resolver,
-                Settings.System.ACCELEROMETER_ROTATION,
-                if (option.rotation == null) 1 else 0
-            ) && (option.rotation?.let {
-                Settings.System.putInt(resolver, Settings.System.USER_ROTATION, it)
-            } ?: true)
-        }.getOrDefault(false)
-        if (!written) {
-            Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
-            return
+        if (AppPrefs.rotationForcedMode(context) == null) captureOriginal(context)
+        if (option.rotation == null) {
+            // "Auto": drop the guard window and hand rotation back to the sensor.
+            removeGuardWindow()
+            if (!Settings.System.canWrite(context)) {
+                guideWriteSettings(context)
+                return
+            }
+            if (!writeInt(context, Settings.System.ACCELEROMETER_ROTATION, 1)) {
+                Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
+                return
+            }
+        } else {
+            if (!Settings.canDrawOverlays(context)) {
+                guideOverlay(context)
+                return
+            }
+            showGuardWindow(context, option.orientation)
+            // Mirror Modern Rotation Control: keep the sensor flag on while the
+            // guard window dictates the display orientation.
+            if (Settings.System.canWrite(context)) {
+                writeInt(context, Settings.System.ACCELEROMETER_ROTATION, 1)
+            }
         }
         AppPrefs.setRotationForcedMode(context, mode)
+        AppPrefs.setRotationLastMode(context, mode)
         Toast.makeText(context, option.label, Toast.LENGTH_SHORT).show()
+        option.rotation?.let { verify(context, it) }
     }
 
-    /** Puts back the accelerometer flag and rotation the device had before the lock. */
-    private fun restore(context: Context) {
-        if (!Settings.System.canWrite(context)) {
-            Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
-            context.startActivity(
-                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
-                    .setData(Uri.parse("package:${context.packageName}"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-            return
-        }
-        val resolver = context.contentResolver
+    /** Releases the forced orientation and puts back the captured rotation pair. */
+    fun forceOff(context: Context) {
+        removeGuardWindow()
         val auto = AppPrefs.rotationOriginalAuto(context)
         val user = AppPrefs.rotationOriginalUser(context)
-        runCatching {
-            if (auto >= 0) {
-                Settings.System.putInt(resolver, Settings.System.ACCELEROMETER_ROTATION, auto)
+        if (Settings.System.canWrite(context)) {
+            runCatching {
+                if (auto >= 0) {
+                    Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, auto)
+                }
+                if (user >= 0) {
+                    Settings.System.putInt(context.contentResolver, Settings.System.USER_ROTATION, user)
+                }
             }
-            if (user >= 0) {
-                Settings.System.putInt(resolver, Settings.System.USER_ROTATION, user)
-            }
+        }
+        // Undo the optional Shizuku attempt even if the process was restarted.
+        if (AppPrefs.rotationShizukuFallback(context) && FloatingApps.shizukuReady()) {
+            FloatingApps.shizukuShell(
+                if (auto == 1 || user < 0) "wm user-rotation free"
+                else "settings put system accelerometer_rotation 0; wm user-rotation lock $user"
+            )
         }
         AppPrefs.setRotationForcedMode(context, null)
         AppPrefs.clearRotationOriginal(context)
         Toast.makeText(context, R.string.rotation_restored, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun captureOriginal(context: Context) {
+        val resolver = context.contentResolver
+        AppPrefs.setRotationOriginal(
+            context,
+            runCatching {
+                Settings.System.getInt(resolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+            }.getOrDefault(0),
+            runCatching {
+                Settings.System.getInt(resolver, Settings.System.USER_ROTATION, -1)
+            }.getOrDefault(-1)
+        )
+    }
+
+    /**
+     * Zero-size, non-focusable overlay whose screenOrientation becomes the
+     * display orientation for every window beneath it - the "guard" window of
+     * Modern Rotation Control. Works for launchers and orientation-locked apps
+     * and needs only SYSTEM_ALERT_WINDOW.
+     */
+    private fun showGuardWindow(context: Context, screenOrientation: Int) {
+        val app = context.applicationContext
+        val manager = forcedWindowManager
+            ?: (app.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+                .also { forcedWindowManager = it }
+        val params = WindowManager.LayoutParams(
+            0,
+            0,
+            overlayWindowType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSPARENT
+        ).apply {
+            gravity = Gravity.TOP
+            this.screenOrientation = screenOrientation
+        }
+        val view = forcedView
+        if (view == null) {
+            val created = View(app)
+            if (runCatching { manager.addView(created, params) }.isSuccess) forcedView = created
+        } else {
+            runCatching { manager.updateViewLayout(view, params) }
+        }
+    }
+
+    private fun removeGuardWindow() {
+        val view = forcedView ?: return
+        runCatching { forcedWindowManager?.removeView(view) }
+        forcedView = null
+        forcedWindowManager = null
+    }
+
+    private fun writeInt(context: Context, key: String, value: Int): Boolean =
+        runCatching { Settings.System.putInt(context.contentResolver, key, value) }
+            .getOrDefault(false)
+
+    private fun displayRotation(context: Context): Int? = runCatching {
+        @Suppress("DEPRECATION")
+        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+            .defaultDisplay.rotation
+    }.getOrNull()
+
+    /** Check the guard window; only fall back to Shizuku when it was ignored. */
+    private fun verify(context: Context, expected: Int) {
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (displayRotation(context) == expected) return@postDelayed
+            if (AppPrefs.rotationShizukuFallback(context) && FloatingApps.shizukuReady()) {
+                FloatingApps.shizukuShell(
+                    "settings put system accelerometer_rotation 0; " +
+                        "settings put system user_rotation $expected; " +
+                        "wm user-rotation lock $expected"
+                )
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (displayRotation(context) != expected) {
+                        Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
+                    }
+                }, 900)
+            } else {
+                Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
+            }
+        }, 900)
+    }
+
+    private fun guideOverlay(context: Context) {
+        Toast.makeText(context, R.string.rotation_overlay_required, Toast.LENGTH_LONG).show()
+        context.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    private fun guideWriteSettings(context: Context) {
+        Toast.makeText(context, R.string.rotation_write_settings_required, Toast.LENGTH_LONG).show()
+        context.startActivity(
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                .setData(Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     /** The menu is hosted by an overlay window so it works without an activity. */

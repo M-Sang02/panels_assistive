@@ -213,6 +213,12 @@ object FloatingApps {
         false
     }
 
+    /** Runs a shell command through Shizuku on a worker thread; no-op when not ready. */
+    fun shizukuShell(command: String) {
+        if (!shizukuReady()) return
+        Thread { runShell(command) }.start()
+    }
+
     /** Opens the system freeform toggle once; harmless when it is already enabled. */
     fun enableFreeformSupport() {
         if (!shizukuReady()) return

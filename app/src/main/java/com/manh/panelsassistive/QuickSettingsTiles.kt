@@ -139,7 +139,6 @@ object QuickSettingsTiles {
             ActionDispatcher.EXPANSION_PANEL,
             ActionDispatcher.BRIGHTNESS_SLIDER,
             ActionDispatcher.MEDIA_VOLUME,
-            ActionDispatcher.ROTATION_360,
             ActionDispatcher.TOGGLE_FLOAT_BALL
         )
 }

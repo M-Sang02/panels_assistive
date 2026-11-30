@@ -47,6 +47,7 @@ class GestureSettingsActivity : Activity() {
             "Gán hành động cho chạm bóng nổi và nút trợ lý."
         ))
         root.addView(gestureCard())
+        root.addView(rotationCard())
         root.addView(freeformActionCard())
         root.addView(customTapCard())
         root.addView(quickTileCard())
@@ -80,6 +81,68 @@ class GestureSettingsActivity : Activity() {
             AppPrefs.setAction(this@GestureSettingsActivity, gesture, action)
             if (action == ActionDispatcher.BACKGROUND_RECORDING) requestRecordingPermission()
         })
+    }
+
+    /** Own section for "Xoay 360 độ": remembered mode, instant apply and reset. */
+    private fun rotationCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        addView(GlassUi.cardTitle(this@GestureSettingsActivity, getString(R.string.rotation_settings_title)))
+        addView(hint(getString(R.string.rotation_settings_hint)))
+        val forced = AppPrefs.rotationForcedMode(this@GestureSettingsActivity)
+        if (forced != null) {
+            addView(label(
+                getString(
+                    R.string.rotation_status_active,
+                    RotationController.label(this@GestureSettingsActivity, forced) ?: forced
+                ),
+                12,
+                GlassUi.ACCENT
+            ).apply { setPadding(0, dp(4), 0, dp(2)) })
+            addView(GlassUi.actionButton(
+                this@GestureSettingsActivity,
+                getString(R.string.rotation_turn_off)
+            ) {
+                RotationController.forceOff(this@GestureSettingsActivity)
+                render()
+            })
+        }
+        addView(label(getString(R.string.rotation_saved_mode), 14, GlassUi.TEXT_PRIMARY, true).apply {
+            setPadding(0, dp(10), 0, dp(5))
+        })
+        val saved = AppPrefs.rotationLastMode(this@GestureSettingsActivity)
+        addView(GlassUi.actionButton(
+            this@GestureSettingsActivity,
+            RotationController.label(this@GestureSettingsActivity, saved)
+                ?: getString(R.string.rotation_saved_none)
+        ) { chooseRotationMode() })
+        addView(GlassUi.switch(
+            this@GestureSettingsActivity,
+            AppPrefs.rotationAlwaysAsk(this@GestureSettingsActivity)
+        ) { enabled -> AppPrefs.setRotationAlwaysAsk(this@GestureSettingsActivity, enabled) }.apply {
+            text = getString(R.string.rotation_always_ask)
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            setPadding(0, dp(10), 0, dp(6))
+        })
+        addView(hint(getString(R.string.rotation_overlay_hint)))
+    }
+
+    private fun chooseRotationMode() {
+        val items = RotationController.options(this).map { option ->
+            GlassDialogs.Item(
+                id = option.mode,
+                label = option.label,
+                glyph = option.glyph,
+                selected = option.mode == AppPrefs.rotationLastMode(this)
+            )
+        }
+        GlassDialogs.show(
+            this,
+            getString(R.string.rotation_menu_title),
+            items,
+            getString(R.string.rotation_menu_hint)
+        ) { picked ->
+            RotationController.applyMode(this, picked.id)
+            render()
+        }
     }
 
     /**
