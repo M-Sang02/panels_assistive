@@ -219,16 +219,7 @@
     <string name="rotation_full_sensor">Xoay 360 độ (đủ 4 hướng)</string>
     <string name="rotation_overlay_required">Cần cấp quyền hiển thị trên ứng dụng khác để ép hướng màn hình.</string>
     <string name="rotation_write_settings_required">Cần cấp quyền sửa cài đặt hệ thống để bật lại xoay tự động và khôi phục hướng ban đầu.</string>
-    <string name="rotation_failed">Không đổi được hướng màn hình — kiểm tra quyền "Hiển thị trên ứng dụng khác" và "Sửa cài đặt hệ thống".</string>
-    <string name="rotation_restored">Đã trả hướng xoay về như ban đầu.</string>
-    <string name="rotation_shizuku_section">Xoay 360° — dự phòng Shizuku</string>
-    <string name="rotation_shizuku_description">Ép xoay dùng cửa sổ phủ và không cần Shizuku. Nếu ROM bỏ qua cách này hoặc chặn 180°, bật dự phòng tại đây: chỉ gửi một lệnh shell khi cách phủ thất bại.</string>
-    <string name="rotation_use_shizuku">Dùng Shizuku dự phòng</string>
-    <string name="rotation_shizuku_ready">Shizuku: đã kết nối</string>
-    <string name="rotation_shizuku_not_granted">Shizuku: đã cài, chưa cấp quyền</string>
-    <string name="rotation_shizuku_missing">Shizuku: chưa cài</string>
-    <string name="rotation_shizuku_grant">Cấp quyền Shizuku</string>
-    <string name="rotation_shizuku_footnote">Dự phòng chỉ chạy wm user-rotation sau khi cách phủ thất bại, nên Shizuku không bị dùng thường xuyên.</string>
+    <string name="rotation_restored">Đã tắt xoay màn hình.</string>
     <string name="action_circle_search">Khoanh vùng tìm kiếm</string>
     <string name="circle_search_failed">Không mở được khoanh vùng tìm kiếm.</string>
     <string name="expansion_freeform_disabled">Bật Cửa sổ tự do trong Cài đặt nâng cao để nhấn giữ mở app trong cửa sổ nổi.</string>

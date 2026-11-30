@@ -57,7 +57,6 @@ class GestureSettingsActivity : Activity() {
             "Gán hành động cho chạm bóng nổi và nút trợ lý."
         ))
         root.addView(gestureCard())
-        root.addView(customTapCard())
         root.addView(quickTileCard())
         root.addView(shortcutCard())
         root.addView(assistantCard())
@@ -65,22 +64,29 @@ class GestureSettingsActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
+    /** Remembered open/closed state per section so a re-render alone never collapses it. */
+    private val expandedSections = mutableMapOf<String, Boolean>()
+
     /**
-     * Glass card whose content stays collapsed behind an icon + title header;
-     * tapping the header expands or hides it again.
+     * Glass card whose content sits behind an icon + title header; tapping the
+     * header expands or hides it again. Sections start open unless [collapsed].
      */
     private fun collapsibleCard(
         icon: String,
         title: String,
+        collapsed: Boolean = false,
         build: LinearLayout.() -> Unit
     ): LinearLayout = GlassUi.glassCard(this).apply {
         val activity = this@GestureSettingsActivity
+        val expanded = expandedSections[title] ?: !collapsed
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            visibility = if (expanded) View.VISIBLE else View.GONE
             build()
         }
-        val arrow = LucideGlyphView(activity, "chevron-down", GlassUi.TEXT_MUTED)
+        val arrow = LucideGlyphView(activity, "chevron-down", GlassUi.TEXT_MUTED).apply {
+            rotation = if (expanded) 180f else 0f
+        }
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -95,9 +101,10 @@ class GestureSettingsActivity : Activity() {
             )
             addView(arrow, LinearLayout.LayoutParams(dp(18), dp(18)))
             setOnClickListener {
-                val expand = body.visibility != View.VISIBLE
-                body.visibility = if (expand) View.VISIBLE else View.GONE
-                arrow.rotation = if (expand) 180f else 0f
+                val show = body.visibility != View.VISIBLE
+                body.visibility = if (show) View.VISIBLE else View.GONE
+                arrow.rotation = if (show) 180f else 0f
+                expandedSections[title] = show
             }
         })
         addView(body)
@@ -109,6 +116,10 @@ class GestureSettingsActivity : Activity() {
         addGestureSelector(Gesture.DOUBLE_TAP, R.string.double_tap)
         addGestureSelector(Gesture.TRIPLE_TAP, R.string.triple_tap)
         addGestureSelector(Gesture.LONG_PRESS, R.string.long_press)
+        addView(label("Cử chỉ chạm tuỳ chỉnh", 15, GlassUi.TEXT_PRIMARY, true).apply {
+            setPadding(0, dp(16), 0, dp(2))
+        })
+        addCustomTapSection()
     }
 
     private fun LinearLayout.addGestureSelector(gesture: Gesture, title: Int) {
@@ -133,7 +144,11 @@ class GestureSettingsActivity : Activity() {
      * Action-only freeform. Kept apart from the panel switches in the freeform
      * settings so changing it here never alters the widget/expansion panels.
      */
-    private fun freeformActionCard(): LinearLayout = collapsibleCard("app-window", "Cửa sổ tự do cho hành động") {
+    private fun freeformActionCard(): LinearLayout = collapsibleCard(
+        "app-window",
+        "Cửa sổ tự do cho hành động",
+        collapsed = true
+    ) {
         addView(hint(
             "Chỉ áp dụng cho app/lối tắt được chọn cho thao tác bóng nổi hoặc thay trợ lý. " +
                 "Độc lập với cửa sổ tự do của bảng tiện ích/bảng mở rộng."
@@ -171,7 +186,7 @@ class GestureSettingsActivity : Activity() {
         }
     }
 
-    private fun customTapCard(): LinearLayout = collapsibleCard("pointer", "Cử chỉ chạm tuỳ chỉnh") {
+    private fun LinearLayout.addCustomTapSection() {
         addView(hint(
             "Thêm cử chỉ theo số lần chạm bóng nổi (từ 4 lần trở lên). Mỗi số lần chạm " +
                 "chỉ tạo được một cử chỉ; bấm X để xoá."

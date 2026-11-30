@@ -334,7 +334,6 @@ object AppPrefs {
     private const val KEY_ROTATION_ORIGINAL_AUTO = "rotation_original_auto"
     private const val KEY_ROTATION_ORIGINAL_USER = "rotation_original_user"
     private const val KEY_ROTATION_LAST_MODE = "rotation_last_mode"
-    private const val KEY_ROTATION_SHIZUKU_FALLBACK = "rotation_shizuku_fallback"
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
@@ -2766,14 +2765,6 @@ object AppPrefs {
         }.apply()
     }
 
-    /** Optional second attempt for ROMs that ignore the guard overlay. */
-    fun rotationShizukuFallback(context: Context): Boolean =
-        store(context).getBoolean(KEY_ROTATION_SHIZUKU_FALLBACK, false)
-
-    fun setRotationShizukuFallback(context: Context, value: Boolean) {
-        store(context).edit().putBoolean(KEY_ROTATION_SHIZUKU_FALLBACK, value).apply()
-    }
-
     fun flashlightEnabled(context: Context) =
         store(context).getBoolean(KEY_FLASHLIGHT_ENABLED, false)
 
@@ -3333,7 +3324,7 @@ object RotationController {
         val mode: String,
         val label: String,
         val glyph: String,
-        /** Surface rotation used for verification; null means "leave it to the sensor". */
+        /** Surface rotation locked for fixed modes; null means "leave it to the sensor". */
         val rotation: Int?,
         /** ActivityInfo orientation carried by the guard overlay window. */
         val orientation: Int
@@ -3420,10 +3411,7 @@ object RotationController {
                 guideWriteSettings(context)
                 return
             }
-            if (!writeInt(context, Settings.System.ACCELEROMETER_ROTATION, 1)) {
-                Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
-                return
-            }
+            writeInt(context, Settings.System.ACCELEROMETER_ROTATION, 1)
         } else {
             if (!Settings.canDrawOverlays(context)) {
                 guideOverlay(context)
@@ -3449,7 +3437,6 @@ object RotationController {
         AppPrefs.setRotationForcedMode(context, mode)
         AppPrefs.setRotationLastMode(context, mode)
         Toast.makeText(context, option.label, Toast.LENGTH_SHORT).show()
-        option.rotation?.let { verify(context, it) }
     }
 
     /** Releases the forced orientation and puts back the captured rotation pair. */
@@ -3467,13 +3454,7 @@ object RotationController {
                 }
             }
         }
-        // Undo the optional Shizuku attempt even if the process was restarted.
-        if (AppPrefs.rotationShizukuFallback(context) && FloatingApps.shizukuReady()) {
-            FloatingApps.shizukuShell(
-                if (auto == 1 || user < 0) "wm user-rotation free"
-                else "settings put system accelerometer_rotation 0; wm user-rotation lock $user"
-            )
-        }
+        // Undo everything the guard window changed; nothing else to release.
         AppPrefs.setRotationForcedMode(context, null)
         AppPrefs.clearRotationOriginal(context)
         Toast.makeText(context, R.string.rotation_restored, Toast.LENGTH_SHORT).show()
@@ -3533,33 +3514,6 @@ object RotationController {
     private fun writeInt(context: Context, key: String, value: Int): Boolean =
         runCatching { Settings.System.putInt(context.contentResolver, key, value) }
             .getOrDefault(false)
-
-    private fun displayRotation(context: Context): Int? = runCatching {
-        @Suppress("DEPRECATION")
-        (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-            .defaultDisplay.rotation
-    }.getOrNull()
-
-    /** Check the guard window; only fall back to Shizuku when it was ignored. */
-    private fun verify(context: Context, expected: Int) {
-        Handler(Looper.getMainLooper()).postDelayed({
-            if (displayRotation(context) == expected) return@postDelayed
-            if (AppPrefs.rotationShizukuFallback(context) && FloatingApps.shizukuReady()) {
-                FloatingApps.shizukuShell(
-                    "settings put system accelerometer_rotation 0; " +
-                        "settings put system user_rotation $expected; " +
-                        "wm user-rotation lock $expected"
-                )
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (displayRotation(context) != expected) {
-                        Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
-                    }
-                }, 900)
-            } else {
-                Toast.makeText(context, R.string.rotation_failed, Toast.LENGTH_LONG).show()
-            }
-        }, 900)
-    }
 
     private fun guideOverlay(context: Context) {
         Toast.makeText(context, R.string.rotation_overlay_required, Toast.LENGTH_LONG).show()

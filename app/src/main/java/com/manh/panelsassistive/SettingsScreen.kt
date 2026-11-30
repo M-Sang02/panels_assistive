@@ -1,14 +1,9 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ShortcutInfo
-import android.content.pm.ShortcutManager
 import android.graphics.Typeface
-import android.graphics.drawable.Icon
 import android.net.Uri
 import android.provider.Settings
 import android.text.Editable
@@ -22,7 +17,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import java.text.Normalizer
 
 class SettingsScreen(private val activity: Activity) {
@@ -73,10 +67,6 @@ class SettingsScreen(private val activity: Activity) {
             setPadding(0, dp(6), 0, dp(4))
         })
         content.addView(label(activity.getString(R.string.settings_subtitle), 14, GlassUi.TEXT_SECONDARY))
-        content.addView(PermissionGuide.shortcutCard(activity), LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) })
         PermissionGuide.card(activity)?.let {
             content.addView(it, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -522,33 +512,6 @@ object PermissionGuide {
         }
     }
 
-    /** Home-screen extras, kept above the permission list for quick access. */
-    fun shortcutCard(activity: Activity): View = GlassUi.glassCard(activity).apply {
-        addView(GlassUi.cardTitle(activity, "Lối tắt nhanh"))
-        addView(subtitle(activity, "Ghim lối tắt bóng nổi, widget nhạc hoặc thêm ô cài đặt nhanh."))
-        shortcuts().forEach { item ->
-            addView(row(activity, item.icon, item.title, item.detail) { item.open(it) }, rowParams(activity))
-        }
-    }
-
-    private fun shortcuts(): List<Item> = listOf(
-        Item(
-            "hand", "Lối tắt bóng nổi",
-            "Ghim nút Bật/tắt bóng nổi ra màn hình chính", true,
-            ::pinFloatBallShortcut
-        ),
-        Item(
-            "music", "Widget nhạc",
-            "Ghim widget nhạc 2×2 ra màn hình chính", true,
-            ::pinMusicWidget
-        ),
-        Item(
-            "grid-2x2", "Ô cài đặt nhanh",
-            "Thêm ô chạy thao tác nhanh vào bảng cài đặt nhanh", true,
-            { QuickSettingsTiles.requestAddQuickAction(it) }
-        )
-    )
-
     private fun row(
         activity: Activity,
         icon: String,
@@ -600,71 +563,6 @@ object PermissionGuide {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = GlassUi.dp(activity, 8) }
-
-    /** Dynamic launcher shortcut that toggles the float ball. */
-    private fun pinFloatBallShortcut(activity: Activity) {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
-            Toast.makeText(activity, "Lối tắt cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val manager = activity.getSystemService(ShortcutManager::class.java)
-        if (manager == null || !manager.isRequestPinShortcutSupported) {
-            Toast.makeText(
-                activity,
-                "Launcher này không hỗ trợ ghim lối tắt trực tiếp.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        HideFromRecents.beginExternalResult()
-        val action = ActionDispatcher.TOGGLE_FLOAT_BALL
-        val label = QuickSettingsTiles.actionLabel(activity, action) ?: "Bóng nổi"
-        val shortcut = ShortcutInfo.Builder(activity, "float_ball_" + System.currentTimeMillis())
-            .setShortLabel(label)
-            .setLongLabel(label)
-            .setIcon(Icon.createWithBitmap(GlassUi.shortcutIcon(activity, action)))
-            .setIntent(Intent(activity, QuickTileActionsActivity::class.java).apply {
-                this.action = Intent.ACTION_VIEW
-                putExtra(MainActivity.EXTRA_SHORTCUT_ACTION, action)
-            })
-            .build()
-        val requested = runCatching { manager.requestPinShortcut(shortcut, null) }
-            .getOrDefault(false)
-        Toast.makeText(
-            activity,
-            if (requested) "Xác nhận thêm lối tắt trên màn hình chính."
-            else "Không tạo được lối tắt lúc này.",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    private fun pinMusicWidget(activity: Activity) {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
-            Toast.makeText(activity, "Widget cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val manager = activity.getSystemService(AppWidgetManager::class.java)
-        if (manager == null || !manager.isRequestPinAppWidgetSupported) {
-            Toast.makeText(
-                activity,
-                "Launcher này không hỗ trợ thêm trực tiếp. Hãy nhấn giữ màn hình chính → Widget → Panels Assistive.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        HideFromRecents.beginExternalResult()
-        val requested = runCatching {
-            manager.requestPinAppWidget(
-                ComponentName(activity, GlassMusicWidget::class.java), null, null
-            )
-        }.getOrDefault(false)
-        Toast.makeText(
-            activity,
-            if (requested) "Xác nhận thêm widget trên màn hình chính."
-            else "Không thể thêm widget lúc này.",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
 
     private fun hasNotificationAccess(activity: Activity): Boolean = runCatching {
         val flat = Settings.Secure.getString(

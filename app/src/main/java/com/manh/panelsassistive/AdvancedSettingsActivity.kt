@@ -141,7 +141,6 @@ class AdvancedSettingsActivity : Activity() {
         root.addView(recentsCard())
         root.addView(notificationCard())
         root.addView(freeformCard())
-        root.addView(rotationCard())
         root.addView(tilesCard())
         root.addView(widgetPromptCard())
         root.addView(backupCard())
@@ -298,49 +297,6 @@ class AdvancedSettingsActivity : Activity() {
             setOnClickListener {
                 startActivity(Intent(activity, FreeformSettingsActivity::class.java))
             }
-        })
-    }
-
-    /** Dedicated section: optional Shizuku fallback for ROMs that block the guard overlay. */
-    private fun rotationCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        val activity = this@AdvancedSettingsActivity
-        addView(cardHeader("refresh-cw", getString(R.string.rotation_shizuku_section)))
-        addView(label(getString(R.string.rotation_shizuku_description), 13, GlassUi.TEXT_SECONDARY).apply {
-            setPadding(0, dp(8), 0, dp(6))
-        })
-        val installed = FloatingApps.shizukuInstalled(activity)
-        val ready = FloatingApps.shizukuReady()
-        addView(label(
-            getString(
-                when {
-                    ready -> R.string.rotation_shizuku_ready
-                    installed -> R.string.rotation_shizuku_not_granted
-                    else -> R.string.rotation_shizuku_missing
-                }
-            ),
-            13,
-            GlassUi.TEXT_SECONDARY
-        ).apply { setPadding(0, dp(2), 0, dp(4)) })
-        addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                label(getString(R.string.rotation_use_shizuku), 14, GlassUi.TEXT_PRIMARY),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-            addView(GlassUi.switch(activity, AppPrefs.rotationShizukuFallback(activity)) { on ->
-                AppPrefs.setRotationShizukuFallback(activity, on)
-                if (on) FloatingApps.requestShizukuPermission(activity)
-            })
-        })
-        if (installed && !ready) {
-            addView(GlassUi.actionButton(
-                activity,
-                getString(R.string.rotation_shizuku_grant)
-            ) { FloatingApps.requestShizukuPermission(activity) })
-        }
-        addView(label(getString(R.string.rotation_shizuku_footnote), 12, GlassUi.TEXT_MUTED).apply {
-            setPadding(0, dp(6), 0, 0)
         })
     }
 

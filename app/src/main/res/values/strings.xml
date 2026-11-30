@@ -221,16 +221,7 @@
     <string name="rotation_full_sensor">Rotate 360° (all 4 directions)</string>
     <string name="rotation_overlay_required">Allow display over other apps to force the screen rotation.</string>
     <string name="rotation_write_settings_required">Allow modifying system settings to turn auto-rotate back on and restore the original rotation.</string>
-    <string name="rotation_failed">Could not change screen rotation — check "Display over other apps" and "Modify system settings".</string>
-    <string name="rotation_restored">Rotation restored to the original setting.</string>
-    <string name="rotation_shizuku_section">Rotate 360° — Shizuku fallback</string>
-    <string name="rotation_shizuku_description">Rotation forcing uses a guard overlay window and needs no Shizuku. If your ROM ignores it or blocks reverse portrait, enable the fallback here: one shell command is sent only when the overlay fails.</string>
-    <string name="rotation_use_shizuku">Use Shizuku fallback</string>
-    <string name="rotation_shizuku_ready">Shizuku: connected</string>
-    <string name="rotation_shizuku_not_granted">Shizuku: installed, permission not granted</string>
-    <string name="rotation_shizuku_missing">Shizuku: not installed</string>
-    <string name="rotation_shizuku_grant">Grant Shizuku permission</string>
-    <string name="rotation_shizuku_footnote">The fallback runs wm user-rotation only after the overlay method fails, so Shizuku stays idle the rest of the time.</string>
+    <string name="rotation_restored">Rotation turned off.</string>
     <string name="action_circle_search">Circle to Search</string>
     <string name="circle_search_failed">Could not start Circle to Search.</string>
     <string name="expansion_freeform_disabled">Turn on Freeform windows in Advanced settings to open apps in a floating window with a long press.</string>
