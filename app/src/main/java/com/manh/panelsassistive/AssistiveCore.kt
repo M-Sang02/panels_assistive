@@ -2950,6 +2950,42 @@ object ActionDispatcher {
         return if (minutes > 0) hideBallLabel(context, minutes) else null
     }
 
+    fun rotationId(mode: String) = "$ROTATION_360:$mode"
+
+    /** Mode carried by a "rotation_360:<mode>" action; null for the group entry. */
+    fun rotationMode(action: String): String? =
+        if (action.startsWith("$ROTATION_360:")) {
+            action.substringAfter(':').takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+    fun rotationLabel(context: Context, action: String): String? {
+        val label = RotationController.label(context, rotationMode(action) ?: return null)
+            ?: return null
+        return context.getString(R.string.action_rotate_360) + " · " + label
+    }
+
+    /** Rotation group entry: picks the fixed mode that becomes the real action. */
+    fun pickRotationMode(activity: Activity, current: String?, onPicked: (String) -> Unit) {
+        val options = RotationController.options(activity)
+        GlassDialogs.show(
+            activity,
+            activity.getString(R.string.action_rotate_360),
+            options.map {
+                GlassDialogs.Item(
+                    id = it.mode,
+                    label = it.label,
+                    glyph = it.glyph,
+                    selected = it.mode == current
+                )
+            },
+            "Chọn hướng cho hành động này"
+        ) { picked ->
+            if (options.any { it.mode == picked.id }) onPicked(picked.id)
+        }
+    }
+
     private fun durationLabel(context: Context, minutes: Int): String {
         val hours = minutes / 60
         val rest = minutes % 60
@@ -3133,6 +3169,10 @@ object ActionDispatcher {
             if (minutes > 0) FloatBallService.hideFor(context, minutes)
             return
         }
+        rotationMode(action)?.let { mode ->
+            RotationController.toggle(context, mode)
+            return
+        }
         when (action) {
             NONE -> Unit
             WIDGET_POPUP -> {
@@ -3313,6 +3353,15 @@ object RotationController {
 
     fun label(context: Context, mode: String?): String? =
         options(context).firstOrNull { it.mode == mode }?.label
+
+    /** Runs one fixed mode as its own action; triggering it again releases it. */
+    fun toggle(context: Context, mode: String) {
+        if (AppPrefs.rotationForcedMode(context) == mode) {
+            forceOff(context)
+        } else {
+            applyMode(context, mode)
+        }
+    }
 
     /** Entry point for every trigger: toggle off, otherwise open the menu. */
     fun trigger(context: Context) {

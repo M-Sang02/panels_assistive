@@ -104,7 +104,7 @@ object QuickSettingsTiles {
             color = Color.WHITE
             textSize = sizePx * 0.82f
         }
-        val glyph = LucideGlyphs.glyph(context, ActionGlyphView.iconFor(ActionDispatcher.selectedActionType(action)))
+        val glyph = LucideGlyphs.glyph(context, ActionGlyphView.iconFor(action))
         if (glyph.isNotEmpty()) {
             val metrics = paint.fontMetrics
             Canvas(bitmap).drawText(
@@ -120,6 +120,7 @@ object QuickSettingsTiles {
     fun actionLabel(context: Context, action: String): String? =
         ActionDispatcher.selectedActionLabel(action)
             ?: ActionDispatcher.hideBallLabel(context, action)
+            ?: ActionDispatcher.rotationLabel(context, action)
             ?: ActionDispatcher.quickActions(context)
                 .firstOrNull { it.id == ActionDispatcher.selectedActionType(action) }
                 ?.label
@@ -129,7 +130,11 @@ object QuickSettingsTiles {
             ActionDispatcher.FLASHLIGHT -> AppPrefs.flashlightEnabled(context)
             ActionDispatcher.TOGGLE_FLOAT_BALL -> AppPrefs.floatBallEnabled(context) && FloatBallService.running
             ActionDispatcher.BACKGROUND_RECORDING -> BackgroundRecordingService.isActive
-            ActionDispatcher.ROTATION_360 -> AppPrefs.rotationForcedMode(context) != null
+            ActionDispatcher.ROTATION_360 -> {
+                val forced = AppPrefs.rotationForcedMode(context)
+                val mode = ActionDispatcher.rotationMode(action)
+                if (mode != null) forced == mode else forced != null
+            }
             else -> true
         }
 

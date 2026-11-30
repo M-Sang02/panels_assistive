@@ -20,7 +20,13 @@ class ActionGlyphView(
             ActionDispatcher.BRIGHTNESS_SLIDER -> "sun"
             ActionDispatcher.MEDIA_VOLUME -> "volume-2"
             ActionDispatcher.AUTO_ROTATION -> "smartphone"
-            ActionDispatcher.ROTATION_360 -> "refresh-cw"
+            ActionDispatcher.ROTATION_360 -> when (ActionDispatcher.rotationMode(action)) {
+                RotationController.MODE_LANDSCAPE -> "rotate-cw"
+                RotationController.MODE_PORTRAIT -> "rectangle-vertical"
+                RotationController.MODE_REVERSE_LANDSCAPE -> "rotate-ccw"
+                RotationController.MODE_REVERSE_PORTRAIT -> "rotate-ccw-square"
+                else -> "refresh-cw"
+            }
             ActionDispatcher.CIRCLE_SEARCH -> "scan-search"
             ActionDispatcher.NOTIFICATION_PANEL -> "bell"
             ActionDispatcher.NAV_BACK -> "arrow-left"

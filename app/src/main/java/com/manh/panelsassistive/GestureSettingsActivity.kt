@@ -448,8 +448,9 @@ class GestureSettingsActivity : Activity() {
         val selectedName = ActionDispatcher.selectedActionLabel(selectedAction)
             ?: ActionDispatcher.navLabel(this, selectedType)
             ?: ActionDispatcher.hideBallLabel(this, selectedAction)
+            ?: ActionDispatcher.rotationLabel(this, selectedAction)
             ?: selected.label
-        val selectedIcon = if (selectedType in ActionDispatcher.NAV_IDS) selectedType else selected.id
+        val selectedIcon = if (selectedType in ActionDispatcher.NAV_IDS) selectedType else selectedAction
         val selectedLabel = TextView(this).apply {
             text = selectedName
             textSize = 14f
@@ -534,7 +535,9 @@ class GestureSettingsActivity : Activity() {
                 selected = choice.id == currentId ||
                     (choice.id == ActionDispatcher.NAV_GROUP && currentId in ActionDispatcher.NAV_IDS) ||
                     (choice.id == ActionDispatcher.HIDE_FLOAT_BALL &&
-                        currentId.startsWith("${ActionDispatcher.HIDE_FLOAT_BALL}:"))
+                        currentId.startsWith("${ActionDispatcher.HIDE_FLOAT_BALL}:")) ||
+                    (choice.id == ActionDispatcher.ROTATION_360 &&
+                        ActionDispatcher.rotationMode(selectedAction) != null)
             )
         }
         GlassDialogs.show(
@@ -569,6 +572,19 @@ class GestureSettingsActivity : Activity() {
                     "Chọn một nút điều hướng"
                 ) { navPicked ->
                     navs.firstOrNull { it.id == navPicked.id }?.let { commit(it) }
+                }
+            } else if (choice.id == ActionDispatcher.ROTATION_360) {
+                ActionDispatcher.pickRotationMode(
+                    this,
+                    ActionDispatcher.rotationMode(selectedAction)
+                ) { mode ->
+                    val id = ActionDispatcher.rotationId(mode)
+                    commit(
+                        ActionChoice(
+                            id,
+                            ActionDispatcher.rotationLabel(this, id) ?: choice.label
+                        )
+                    )
                 }
             } else {
                 commit(choice)

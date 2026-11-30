@@ -2363,7 +2363,8 @@ class FloatBallService : Service() {
                 shortcut.value == ActionDispatcher.WIDGET_POPUP ||
                 shortcut.value == ActionDispatcher.EXPANSION_PANEL ||
                 shortcut.value == ActionDispatcher.BRIGHTNESS_SLIDER ||
-                shortcut.value.startsWith(ActionDispatcher.HIDE_FLOAT_BALL))
+                shortcut.value.startsWith(ActionDispatcher.HIDE_FLOAT_BALL) ||
+                shortcut.value.startsWith(ActionDispatcher.ROTATION_360))
         if (closesBeforeLaunch) {
             removePopup()
             handler.postDelayed({ launchPanelItem(shortcut) }, 120)

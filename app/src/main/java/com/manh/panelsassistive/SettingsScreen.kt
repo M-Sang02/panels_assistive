@@ -67,6 +67,12 @@ class SettingsScreen(private val activity: Activity) {
             setPadding(0, dp(6), 0, dp(4))
         })
         content.addView(label(activity.getString(R.string.settings_subtitle), 14, GlassUi.TEXT_SECONDARY))
+        PermissionGuide.card(activity)?.let {
+            content.addView(it, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) })
+        }
 
         fun addRow(
             icon: String,
@@ -435,4 +441,164 @@ class SettingsScreen(private val activity: Activity) {
     }
 
     private fun dp(value: Int): Int = GlassUi.dp(activity, value)
+}
+
+/**
+ * Quick-grant panel for the permissions the core experience needs. Shizuku
+ * and the accessibility/assistant role stay out of this list on purpose; the
+ * panel disappears once every item is granted.
+ */
+object PermissionGuide {
+    data class Item(
+        val icon: String,
+        val title: String,
+        val detail: String,
+        val granted: Boolean,
+        val open: (Activity) -> Unit
+    )
+
+    fun items(activity: Activity): List<Item> = buildList {
+        add(Item(
+            "layers", "Hiển thị trên ứng dụng khác",
+            "Bóng nổi, bảng nổi và thanh độ sáng",
+            Settings.canDrawOverlays(activity),
+            ::openOverlay
+        ))
+        add(Item(
+            "settings-2", "Sửa cài đặt hệ thống",
+            "Xoay màn hình, độ sáng và âm lượng",
+            Settings.System.canWrite(activity),
+            ::openWriteSettings
+        ))
+        add(Item(
+            "music", "Truy cập thông báo",
+            "Widget nhạc và nút điều khiển",
+            hasNotificationAccess(activity),
+            ::openNotificationAccess
+        ))
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            add(Item(
+                "bell", "Thông báo",
+                "Thẻ điều khiển bóng nổi và ghi âm",
+                activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED,
+                { it.requestPermissions(
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_NOTIFICATIONS
+                ) }
+            ))
+        }
+        add(Item(
+            "battery-charging", "Không tối ưu pin",
+            "Giữ bóng nổi chạy ổn định khi rời ứng dụng",
+            ignoresBatteryOptimization(activity),
+            ::openBatteryOptimization
+        ))
+    }
+
+    /** Card at the top of settings; null when everything is already granted. */
+    fun card(activity: Activity): View? {
+        val missing = items(activity).filterNot { it.granted }
+        if (missing.isEmpty()) return null
+        return GlassUi.glassCard(activity).apply {
+            addView(GlassUi.cardTitle(activity, "Cấp quyền"))
+            addView(TextView(activity).apply {
+                text = "Một số tính năng chưa chạy cho tới khi các quyền dưới đây được cấp."
+                textSize = 12f
+                setTextColor(GlassUi.TEXT_MUTED)
+                setPadding(0, GlassUi.dp(activity, 4), 0, GlassUi.dp(activity, 6))
+            })
+            missing.forEach { item ->
+                addView(LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(
+                        GlassUi.dp(activity, 10), GlassUi.dp(activity, 10),
+                        GlassUi.dp(activity, 6), GlassUi.dp(activity, 10)
+                    )
+                    background = GlassUi.glassSurface(activity, 14)
+                    isClickable = true
+                    isFocusable = true
+                    addView(GlassUi.iconTile(activity, item.icon, sizeDp = 34, glyphDp = 18))
+                    addView(LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(GlassUi.dp(activity, 10), 0, GlassUi.dp(activity, 6), 0)
+                        addView(TextView(activity).apply {
+                            text = item.title
+                            textSize = 14f
+                            setTextColor(GlassUi.TEXT_PRIMARY)
+                        })
+                        addView(TextView(activity).apply {
+                            text = item.detail
+                            textSize = 11f
+                            setTextColor(GlassUi.TEXT_MUTED)
+                            setPadding(0, GlassUi.dp(activity, 2), 0, 0)
+                        })
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(
+                        LucideGlyphView(activity, "chevron-right", GlassUi.ACCENT),
+                        LinearLayout.LayoutParams(GlassUi.dp(activity, 16), GlassUi.dp(activity, 16))
+                    )
+                    setOnClickListener { item.open(activity) }
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = GlassUi.dp(activity, 8) })
+            }
+        }
+    }
+
+    private fun hasNotificationAccess(activity: Activity): Boolean = runCatching {
+        activity.getSystemService(android.app.NotificationManager::class.java)
+            ?.enabledListenerPackages?.contains(activity.packageName) == true
+    }.getOrDefault(false)
+
+    private fun ignoresBatteryOptimization(activity: Activity): Boolean = runCatching {
+        activity.getSystemService(android.os.PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(activity.packageName) == true
+    }.getOrDefault(false)
+
+    private fun openOverlay(activity: Activity) {
+        activity.startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${activity.packageName}")
+            )
+        )
+    }
+
+    private fun openWriteSettings(activity: Activity) {
+        runCatching {
+            activity.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:${activity.packageName}")
+                )
+            )
+        }.onFailure {
+            activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun openNotificationAccess(activity: Activity) {
+        runCatching {
+            activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }.onFailure {
+            activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun openBatteryOptimization(activity: Activity) {
+        val direct = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${activity.packageName}")
+        )
+        if (direct.resolveActivity(activity.packageManager) != null) {
+            activity.startActivity(direct)
+        } else {
+            activity.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    private const val REQUEST_NOTIFICATIONS = 91
 }

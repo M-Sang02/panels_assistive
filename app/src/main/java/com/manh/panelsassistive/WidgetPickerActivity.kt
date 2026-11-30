@@ -275,6 +275,8 @@ class WidgetPickerActivity : Activity() {
                         chooseNavAction(action.label)
                     } else if (action.id == ActionDispatcher.HIDE_FLOAT_BALL) {
                         chooseHideDuration()
+                    } else if (action.id == ActionDispatcher.ROTATION_360) {
+                        chooseRotationMode()
                     } else {
                         saveAction(action.id, action.label)
                     }
@@ -308,6 +310,14 @@ class WidgetPickerActivity : Activity() {
                 ActionDispatcher.hideBallId(minutes),
                 ActionDispatcher.hideBallLabel(this, minutes)
             )
+        }
+    }
+
+    /** The rotation entry becomes one fixed mode chosen right away. */
+    private fun chooseRotationMode() {
+        ActionDispatcher.pickRotationMode(this, null) { mode ->
+            val id = ActionDispatcher.rotationId(mode)
+            saveAction(id, ActionDispatcher.rotationLabel(this, id) ?: id)
         }
     }
 
