@@ -271,11 +271,24 @@ object WidgetMedia {
         // apps such as Zalo register a media session for voice notes and keep
         // it paused, and picking it made the card open Zalo instead of the
         // chosen/default music app.
-        return sessions.firstOrNull { it.packageName == preferred && isPlaying(it) }
+        val playing = sessions.firstOrNull { it.packageName == preferred && isPlaying(it) }
             ?: sessions.firstOrNull { isPlaying(it) }
+        if (playing != null) {
+            lastShownPackage = playing.packageName
+            return playing
+        }
+        // Nothing is playing: keep the card on the session it was last
+        // showing, so pausing YouTube Music leaves it on YouTube Music and
+        // Play resumes YouTube Music instead of the assigned default app.
+        val lastShown = lastShownPackage
+        return sessions.firstOrNull { it.packageName == lastShown && hasTrack(it) }
             ?: sessions.firstOrNull { it.packageName == preferred && hasTrack(it) }
             ?: sessions.firstOrNull { hasTrack(it) }
     }
+
+    /** Package of the session the cards were last showing (playing or paused). */
+    @Volatile
+    private var lastShownPackage: String? = null
 
     private fun hasTrack(controller: MediaController): Boolean {
         val metadata = controller.metadata ?: return false

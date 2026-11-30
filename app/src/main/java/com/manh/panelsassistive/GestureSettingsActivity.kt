@@ -6,6 +6,7 @@ import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -16,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -24,6 +26,13 @@ import android.widget.Toast
 class GestureSettingsActivity : Activity() {
     /** Set when the user leaves for accessibility settings; applied on return. */
     private var pendingAccessibilityCommit: (() -> Unit)? = null
+    /** Shortcut creator state: chosen action, icon source and mask switch. */
+    private var pendingShortcutAction: String? = null
+    private var pendingShortcutBase: Bitmap? = null
+    private var pendingShortcutSource = SHORTCUT_ICON_DEFAULT
+    private var pendingShortcutMask = true
+    private var shortcutPreview: ImageView? = null
+    private var shortcutSource: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -361,9 +370,10 @@ class GestureSettingsActivity : Activity() {
 
     private fun shortcutCard(): LinearLayout = collapsibleCard("star", "Lối tắt màn hình chính") {
         addView(hint(
-            "Chọn một tính năng như khi gán thao tác bóng nổi, sau đó ghim lối tắt ra màn " +
-                "hình chính — launcher sẽ hỏi xác nhận trước khi thêm. Nhấn giữ icon ứng " +
-                "dụng trên launcher để thấy sẵn lối tắt Bật/tắt bóng nổi."
+            "Chọn một tính năng như khi gán thao tác bóng nổi, rồi đặt tên và chọn icon " +
+                "(mặc định, gói icon hoặc ảnh cắt 1:1) trước khi ghim ra màn hình chính — " +
+                "launcher sẽ hỏi xác nhận trước khi thêm. Nhấn giữ icon ứng dụng trên " +
+                "launcher để thấy sẵn lối tắt Bật/tắt bóng nổi."
         ))
         addView(GlassUi.actionButton(
             this@GestureSettingsActivity,
@@ -394,7 +404,7 @@ class GestureSettingsActivity : Activity() {
                 // before the shortcut is pinned.
                 ActionDispatcher.pickRotationMode(this, null) { mode ->
                     val id = ActionDispatcher.rotationId(mode)
-                    pinShortcut(
+                    openShortcutCreator(
                         ActionChoice(
                             id,
                             ActionDispatcher.rotationLabel(this, id) ?: choice.label
@@ -402,13 +412,424 @@ class GestureSettingsActivity : Activity() {
                     )
                 }
             } else {
-                pinShortcut(choice)
+                openShortcutCreator(choice)
             }
         }
     }
 
+    /**
+     * Creation sheet shown before pinning: the name and the icon are chosen
+     * here, and the icon can come from the generated default, an icon pack or
+     * a square 1:1 crop of a gallery picture. The mask/overlay switch rounds
+     * the icon and adds a soft glass sheen.
+     */
+    private fun openShortcutCreator(choice: ActionChoice) {
+        pendingShortcutAction = choice.id
+        pendingShortcutBase = null
+        pendingShortcutSource = SHORTCUT_ICON_DEFAULT
+        pendingShortcutMask = true
+        val sheet = GlassDialogs.sheet(
+            this,
+            "Tạo lối tắt",
+            "Đặt tên và chọn icon trước khi ghim ra màn hình chính."
+        )
+        val preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Icon lối tắt"
+        }
+        val source = TextView(this).apply {
+            textSize = 11f
+            setTextColor(GlassUi.TEXT_MUTED)
+            setPadding(0, dp(2), 0, 0)
+        }
+        shortcutPreview = preview
+        shortcutSource = source
+        sheet.content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GlassUi.glassSurface(this@GestureSettingsActivity, 14)
+            isClickable = true
+            isFocusable = true
+            addView(preview, LinearLayout.LayoutParams(dp(58), dp(58)))
+            addView(LinearLayout(this@GestureSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                addView(TextView(this@GestureSettingsActivity).apply {
+                    text = "Icon"
+                    textSize = 14f
+                    setTextColor(GlassUi.TEXT_PRIMARY)
+                })
+                addView(source)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(
+                LucideGlyphView(this@GestureSettingsActivity, "chevron-right", GlassUi.TEXT_MUTED),
+                LinearLayout.LayoutParams(dp(16), dp(16))
+            )
+            setOnClickListener { chooseShortcutIcon() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
+
+        sheet.content.addView(TextView(this).apply {
+            text = "Tên lối tắt"
+            textSize = 14f
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            setPadding(0, dp(14), 0, dp(6))
+        })
+        val nameField = EditText(this).apply {
+            setText(choice.label)
+            setSelection(text.length)
+            setSingleLine(true)
+            textSize = 14f
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            setHintTextColor(GlassUi.TEXT_MUTED)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GlassUi.fieldBackground(this@GestureSettingsActivity, 14)
+            filters = arrayOf<android.text.InputFilter>(
+                android.text.InputFilter.LengthFilter(40)
+            )
+        }
+        sheet.content.addView(nameField, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        sheet.content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(4), dp(8))
+            addView(LinearLayout(this@GestureSettingsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(this@GestureSettingsActivity).apply {
+                    text = "Áp dụng mặt nạ và lớp phủ"
+                    textSize = 14f
+                    setTextColor(GlassUi.TEXT_PRIMARY)
+                })
+                addView(TextView(this@GestureSettingsActivity).apply {
+                    text = "Bo góc và phủ lớp sáng nhẹ lên icon mặc định hoặc ảnh."
+                    textSize = 11f
+                    setTextColor(GlassUi.TEXT_MUTED)
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(GlassUi.switch(this@GestureSettingsActivity, true) { enabled ->
+                pendingShortcutMask = enabled
+                refreshShortcutPreview()
+            })
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+
+        sheet.content.addView(GlassUi.actionButton(
+            this,
+            "Ghim ra màn hình chính",
+            prominent = true
+        ) {
+            val label = nameField.text.toString().trim().ifBlank { choice.label }
+            val icon = buildShortcutIcon(
+                pendingShortcutBase,
+                choice.id,
+                pendingShortcutMask
+            )
+            sheet.dismiss()
+            pinShortcut(choice, label, icon)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(14) })
+
+        refreshShortcutPreview()
+        sheet.show()
+    }
+
+    private fun refreshShortcutPreview() {
+        val actionId = pendingShortcutAction ?: return
+        shortcutPreview?.setImageBitmap(
+            buildShortcutIcon(pendingShortcutBase, actionId, pendingShortcutMask)
+        )
+        shortcutSource?.text = when (pendingShortcutSource) {
+            SHORTCUT_ICON_PACK -> "Icon từ gói"
+            SHORTCUT_ICON_IMAGE -> "Ảnh từ thư viện"
+            else -> if (pendingShortcutMask) "Icon mặc định + mặt nạ" else "Icon mặc định"
+        }
+    }
+
+    private fun chooseShortcutIcon() {
+        val items = listOf(
+            GlassDialogs.Item(
+                id = SHORTCUT_ICON_DEFAULT,
+                label = "Icon mặc định",
+                caption = "Icon hành động theo màu Giao diện",
+                glyph = "sparkles",
+                selected = pendingShortcutSource == SHORTCUT_ICON_DEFAULT
+            ),
+            GlassDialogs.Item(
+                id = SHORTCUT_ICON_PACK,
+                label = "Lấy từ gói icon",
+                caption = "Dùng icon trong gói đã cài",
+                glyph = "layout-grid",
+                selected = pendingShortcutSource == SHORTCUT_ICON_PACK
+            ),
+            GlassDialogs.Item(
+                id = SHORTCUT_ICON_IMAGE,
+                label = "Thư viện ảnh",
+                caption = "Ảnh được cắt vuông 1:1",
+                glyph = "image",
+                selected = pendingShortcutSource == SHORTCUT_ICON_IMAGE
+            )
+        )
+        GlassDialogs.show(this, "Chọn icon lối tắt", items) { item ->
+            when (item.id) {
+                SHORTCUT_ICON_DEFAULT -> {
+                    pendingShortcutSource = SHORTCUT_ICON_DEFAULT
+                    pendingShortcutBase = null
+                    refreshShortcutPreview()
+                }
+                SHORTCUT_ICON_PACK -> chooseShortcutPackIcon()
+                else -> pickShortcutImage()
+            }
+        }
+    }
+
+    private fun pickShortcutImage() {
+        val started = try {
+            ImagePicker.start(this, REQUEST_SHORTCUT_ICON)
+        } catch (error: Exception) {
+            false
+        }
+        if (!started) {
+            Toast.makeText(this, "Không mở được trình chọn ảnh", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SHORTCUT_ICON || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        val bitmap = decodeShortcutImage(uri)
+        if (bitmap == null) {
+            Toast.makeText(this, "Không đọc được ảnh", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingShortcutBase = bitmap
+        pendingShortcutSource = SHORTCUT_ICON_IMAGE
+        refreshShortcutPreview()
+    }
+
+    /** Decoded with a sample size and centre-cropped to a square. */
+    private fun decodeShortcutImage(uri: android.net.Uri): Bitmap? = runCatching {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+        }
+        var sample = 1
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / sample > 1080) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = contentResolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, options)
+        } ?: return@runCatching null
+        squareBitmap(decoded, 512)
+    }.getOrNull()
+
+    private fun squareBitmap(source: Bitmap, size: Int): Bitmap {
+        val side = minOf(source.width, source.height).coerceAtLeast(1)
+        val x = (source.width - side) / 2
+        val y = (source.height - side) / 2
+        val cropped = Bitmap.createBitmap(source, x, y, side, side)
+        return Bitmap.createScaledBitmap(cropped, size, size, true)
+    }
+
+    /**
+     * Renders the pinned icon: the action glyph on an accent plate, a photo or
+     * a pack icon. Masking rounds the corners and the overlay is a soft white
+     * sheen, so both the generated icon and pictures share one silhouette.
+     */
+    private fun buildShortcutIcon(base: Bitmap?, actionId: String, masked: Boolean): Bitmap {
+        val size = 192
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val bounds = android.graphics.RectF(0f, 0f, size.toFloat(), size.toFloat())
+        if (masked) {
+            val radius = size * 0.24f
+            canvas.clipPath(android.graphics.Path().apply {
+                addRoundRect(bounds, radius, radius, android.graphics.Path.Direction.CW)
+            })
+        }
+        if (base != null) {
+            val square = squareBitmap(base, size)
+            canvas.drawBitmap(
+                square,
+                null,
+                bounds,
+                android.graphics.Paint(
+                    android.graphics.Paint.FILTER_BITMAP_FLAG or
+                        android.graphics.Paint.ANTI_ALIAS_FLAG
+                )
+            )
+        } else {
+            val plate = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, 0f, 0f, size.toFloat(),
+                    GlassUi.ACCENT_STRONG,
+                    GlassUi.ACCENT,
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(bounds, plate)
+            val glyph = LucideGlyphs.glyph(this, ActionGlyphView.iconFor(actionId))
+            if (glyph.isNotEmpty()) {
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = LucideGlyphs.typeface(this@GestureSettingsActivity)
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    textSize = size * 0.54f
+                    color = android.graphics.Color.WHITE
+                }
+                val metrics = paint.fontMetrics
+                canvas.drawText(
+                    glyph,
+                    size / 2f,
+                    size / 2f - (metrics.ascent + metrics.descent) / 2f,
+                    paint
+                )
+            }
+        }
+        if (masked) {
+            val sheen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.LinearGradient(
+                    0f, 0f, 0f, size * 0.65f,
+                    intArrayOf(
+                        android.graphics.Color.argb(48, 255, 255, 255),
+                        android.graphics.Color.argb(0, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(bounds, sheen)
+        }
+        return bitmap
+    }
+
+    private fun chooseShortcutPackIcon() {
+        val current = AppPrefs.iconPackPackage(this)
+        if (current.isNotEmpty()) {
+            showShortcutPackIcons(current)
+            return
+        }
+        val packs = IconPacks.installedPacks(this)
+        if (packs.isEmpty()) {
+            Toast.makeText(this, "Không tìm thấy gói icon nào được cài", Toast.LENGTH_SHORT).show()
+            return
+        }
+        GlassDialogs.show(
+            this,
+            "Chọn gói icon",
+            packs.map { pack ->
+                GlassDialogs.Item(
+                    id = pack.packageName,
+                    label = pack.label,
+                    caption = pack.packageName,
+                    iconPackage = pack.packageName
+                )
+            },
+            "Gói icon chứa biểu tượng bạn muốn dùng"
+        ) { item ->
+            AppPrefs.setIconPackPackage(this, item.id)
+            showShortcutPackIcons(item.id)
+        }
+    }
+
+    private fun showShortcutPackIcons(packageName: String) {
+        val all = IconPacks.packIconEntries(this, packageName)
+        if (all.isEmpty()) {
+            Toast.makeText(this, "Gói này không có danh sách icon", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sheet = GlassDialogs.sheet(this, "Chọn icon", "Gói $packageName")
+        val search = GlassDialogs.searchField(this, sheet.content)
+        val listView = android.widget.ListView(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            divider = null
+            dividerHeight = 0
+            clipToPadding = false
+        }
+        sheet.content.addView(listView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(360)
+        ).apply { topMargin = dp(6) })
+        val rows = ArrayList(all.filter { it.first.contains(search.text, ignoreCase = true) })
+        val adapter = PackIconAdapter(packageName, rows) { name ->
+            val picked = IconPacks.packIconBitmap(this, packageName, name, 512)
+            if (picked == null) {
+                Toast.makeText(this, "Không đọc được icon trong gói", Toast.LENGTH_SHORT).show()
+            } else {
+                pendingShortcutBase = picked
+                pendingShortcutSource = SHORTCUT_ICON_PACK
+                refreshShortcutPreview()
+                sheet.dismiss()
+            }
+        }
+        listView.adapter = adapter
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                rows.clear()
+                val query = s?.toString().orEmpty()
+                rows.addAll(all.filter { it.first.contains(query, ignoreCase = true) })
+                adapter.notifyDataSetChanged()
+            }
+        })
+        sheet.show()
+    }
+
+    private inner class PackIconAdapter(
+        private val packageName: String,
+        private val items: List<Pair<String, String>>,
+        private val onPick: (String) -> Unit
+    ) : android.widget.BaseAdapter() {
+        private val icons = HashMap<String, Bitmap?>()
+
+        override fun getCount(): Int = items.size
+
+        override fun getItem(position: Int): Any = items[position]
+
+        override fun getItemId(position: Int): Long = items[position].second.hashCode().toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
+            val row = convertView as? LinearLayout ?: LinearLayout(this@GestureSettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                addView(ImageView(this@GestureSettingsActivity), LinearLayout.LayoutParams(dp(40), dp(40)))
+                addView(TextView(this@GestureSettingsActivity).apply {
+                    textSize = 14f
+                    setTextColor(GlassUi.TEXT_PRIMARY)
+                    setPadding(dp(12), 0, 0, 0)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            val (label, drawableName) = items[position]
+            val image = row.getChildAt(0) as ImageView
+            if (icons.size > 96) icons.clear()
+            val icon = icons.getOrPut(drawableName) {
+                IconPacks.packIconBitmap(this@GestureSettingsActivity, packageName, drawableName, dp(40))
+            }
+            if (icon != null) image.setImageBitmap(icon)
+            else image.setImageDrawable(packageManager.defaultActivityIcon)
+            (row.getChildAt(1) as TextView).text = label
+            row.setOnClickListener { onPick(drawableName) }
+            return row
+        }
+    }
+
     /** Dynamic launcher shortcut that runs one action, pinned on confirmation. */
-    private fun pinShortcut(choice: ActionChoice) {
+    private fun pinShortcut(choice: ActionChoice, label: String, icon: Bitmap) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             Toast.makeText(this, "Lối tắt cần Android 8 trở lên.", Toast.LENGTH_SHORT).show()
             return
@@ -427,9 +848,9 @@ class GestureSettingsActivity : Activity() {
             this,
             "action_" + choice.id + "_" + System.currentTimeMillis()
         )
-            .setShortLabel(choice.label)
-            .setLongLabel(choice.label)
-            .setIcon(Icon.createWithBitmap(GlassUi.shortcutIcon(this, choice.id)))
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(Icon.createWithBitmap(icon))
             .setIntent(Intent(this, QuickTileActionsActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
                 putExtra(MainActivity.EXTRA_SHORTCUT_ACTION, choice.id)
@@ -742,5 +1163,9 @@ class GestureSettingsActivity : Activity() {
     companion object {
         private const val REQUEST_ASSISTANT_ROLE = 201
         private const val REQUEST_RECORDING_PERMISSION = 202
+        private const val REQUEST_SHORTCUT_ICON = 203
+        private const val SHORTCUT_ICON_DEFAULT = "default"
+        private const val SHORTCUT_ICON_PACK = "pack"
+        private const val SHORTCUT_ICON_IMAGE = "image"
     }
 }

@@ -73,8 +73,12 @@ class WidgetPickerActivity : Activity() {
         expansionSlot = intent.getIntExtra(EXTRA_EXPANSION_SLOT, -1)
         actionPickerTarget = intent.getStringExtra(EXTRA_ACTION_PICKER_TARGET)
         currentType = intent.getStringExtra(EXTRA_ITEM_TYPE) ?: PanelItemType.WIDGET
-        if (expansionSlot < 0 && currentType == PanelItemType.ACTION) {
-            currentType = PanelItemType.WIDGET
+        // Picking an app/shortcut for an action offers just those two tabs.
+        if (actionPickerTarget != null &&
+            currentType != PanelItemType.APP &&
+            currentType != PanelItemType.SHORTCUT
+        ) {
+            currentType = PanelItemType.APP
         }
         pendingWidgetId = savedInstanceState?.getInt(STATE_PENDING_WIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
@@ -164,13 +168,25 @@ class WidgetPickerActivity : Activity() {
         })
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            if (expansionSlot >= 0) {
-                addView(categoryButton(PanelItemType.ACTION, R.string.choose_phone_shortcut))
-            } else {
-                addView(categoryButton(PanelItemType.WIDGET, R.string.choose_widget))
+            when {
+                // Choosing an app/shortcut for an action: no widget tab.
+                actionPickerTarget != null -> {
+                    addView(categoryButton(PanelItemType.APP, R.string.choose_app))
+                    addView(categoryButton(PanelItemType.SHORTCUT, R.string.choose_shortcut))
+                }
+                // The expansion panel holds no widgets, so no widget tab.
+                expansionSlot >= 0 -> {
+                    addView(categoryButton(PanelItemType.ACTION, R.string.choose_phone_shortcut))
+                    addView(categoryButton(PanelItemType.APP, R.string.choose_app))
+                    addView(categoryButton(PanelItemType.SHORTCUT, R.string.choose_shortcut))
+                }
+                else -> {
+                    addView(categoryButton(PanelItemType.WIDGET, R.string.choose_widget))
+                    addView(categoryButton(PanelItemType.ACTION, R.string.choose_phone_shortcut))
+                    addView(categoryButton(PanelItemType.APP, R.string.choose_app))
+                    addView(categoryButton(PanelItemType.SHORTCUT, R.string.choose_shortcut))
+                }
             }
-            addView(categoryButton(PanelItemType.APP, R.string.choose_app))
-            addView(categoryButton(PanelItemType.SHORTCUT, R.string.choose_shortcut))
         })
         search = EditText(this).apply {
             hint = getString(when (currentType) {
@@ -1205,7 +1221,11 @@ class WidgetPickerActivity : Activity() {
         Button(this).also { button ->
             button.text = getString(title)
             button.isAllCaps = false
-            button.textSize = 13f
+            // Four tabs on a narrow phone still have to fit side by side.
+            button.textSize = 12f
+            button.maxLines = 1
+            button.ellipsize = android.text.TextUtils.TruncateAt.END
+            button.setPadding(0, 0, 0, 0)
             button.setOnClickListener { renderType(type) }
             button.layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
                 setMargins(dp(2), 0, dp(2), dp(12))

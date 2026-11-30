@@ -596,12 +596,19 @@ object AppPrefs {
             }
             result.put("boardWidgets", boardWidgets)
         }.onFailure { Log.w(TAG, "Unable to export board widget metadata", it) }
-        // Gallery URIs rarely survive another device, so each image card is
-        // embedded as one picture (the cover) inside the JSON backup.
+        // Gallery URIs rarely survive another device, so each image card that
+        // lives inside a panel is embedded as one picture (the cover) inside
+        // the JSON backup. Cards pinned on the launcher are not backed up.
         runCatching {
+            val boardWidgetIds = listOf(false, true).flatMap { landscape ->
+                panelPages(context, landscape).flatMap { page ->
+                    page.items.filter { it.type == PanelItemType.WIDGET }
+                        .mapNotNull { it.value.toIntOrNull() }
+                }
+            }.toSet()
             val imageWidgets = JSONArray()
             var imageBudget = MAX_BACKUP_IMAGE_TOTAL_BYTES
-            imageWidgetIds(context).forEach { widgetId ->
+            imageWidgetIds(context).filter { it in boardWidgetIds }.forEach { widgetId ->
                 val uris = imageWidgetUris(context, widgetId)
                 val cover = imageWidgetCover(context, widgetId)?.takeIf { it in uris }
                     ?: uris.first()
@@ -733,7 +740,6 @@ object AppPrefs {
                 }
             }
         }
-        val homeWidgetBaseline = homeImageWidgetIds(context).joinToString(",")
         val pendingImages = JSONArray()
         val importedImages = root.optJSONArray("imageWidgets")
         if (importedImages != null) {
@@ -772,10 +778,8 @@ object AppPrefs {
         }
         if (pendingImages.length() > 0) {
             editor.putString(KEY_PENDING_IMAGE_WIDGETS, pendingImages.toString())
-            editor.putString(KEY_IMAGE_WIDGET_BASELINE, homeWidgetBaseline)
         } else {
             editor.remove(KEY_PENDING_IMAGE_WIDGETS)
-            editor.remove(KEY_IMAGE_WIDGET_BASELINE)
         }
         val importedBoardWidgets = root.optJSONArray("boardWidgets")
         if (importedBoardWidgets != null && importedBoardWidgets.length() > 0) {
@@ -790,128 +794,19 @@ object AppPrefs {
 
     const val REQUEST_BIND_BOARD = 47
 
-    const val ACTION_RESTORE_IMAGE_WIDGETS =
-        "com.manh.panelsassistive.action.RESTORE_IMAGE_WIDGETS"
-
     fun widgetsPending(context: Context): Boolean =
         pendingImageWidgets(context).isNotEmpty() || pendingBoardWidgets(context).isNotEmpty()
 
     /**
-     * Runs after a settings import: offers the saved image cards to the home
-     * screen, then re-binds the panel widgets into the widget panel.
+     * Runs after a settings import: restores the image cards that live inside
+     * the panels, then re-binds the panel widgets. Nothing is offered to the
+     * home screen — the backup only covers in-app content.
      */
     fun restoreWidgets(activity: Activity) {
         if (applyPendingImageWidgets(activity) > 0) {
             GlassWidgets.refreshAll(activity)
         }
-        if (pendingHomeImageWidgets(activity).isNotEmpty()) {
-            askRestoreImageWidgets(activity)
-        } else {
-            restoreBoardWidgets(activity)
-        }
-    }
-
-    private fun askRestoreImageWidgets(activity: Activity) {
-        val sheet = GlassDialogs.sheet(
-            activity,
-            "Tìm thấy widgets ảnh",
-            "Bạn có muốn xuất widget ảnh đã lưu ra màn hình chính?",
-            cancelLabel = null
-        )
-        sheet.content.addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                0,
-                GlassUi.dp(activity, 10),
-                0,
-                GlassUi.dp(activity, 10)
-            )
-            addView(
-                restoreIconButton(activity, "x", prominent = false) {
-                    removePendingHomeImageWidgets(activity)
-                    sheet.dismiss()
-                    restoreBoardWidgets(activity)
-                },
-                LinearLayout.LayoutParams(0, GlassUi.dp(activity, 52), 1f)
-            )
-            addView(
-                restoreIconButton(activity, "check", prominent = true) {
-                    sheet.dismiss()
-                    requestPinImageWidgets(activity)
-                    restoreBoardWidgets(activity)
-                },
-                LinearLayout.LayoutParams(0, GlassUi.dp(activity, 52), 1f).apply {
-                    marginStart = GlassUi.dp(activity, 10)
-                }
-            )
-        })
-        sheet.show()
-    }
-
-    private fun restoreIconButton(
-        activity: Activity,
-        glyph: String,
-        prominent: Boolean,
-        onClick: () -> Unit
-    ): FrameLayout = FrameLayout(activity).apply {
-        background = if (prominent) {
-            GradientDrawable().apply {
-                setColor(GlassUi.ACCENT)
-                cornerRadius = GlassUi.dp(activity, 23).toFloat()
-            }
-        } else {
-            GlassUi.glassSurface(activity, 23)
-        }
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { onClick() }
-        addView(
-            LucideGlyphView(
-                activity,
-                glyph,
-                if (prominent) Color.rgb(6, 18, 31) else GlassUi.TEXT_SECONDARY
-            ),
-            FrameLayout.LayoutParams(GlassUi.dp(activity, 24), GlassUi.dp(activity, 24), Gravity.CENTER)
-        )
-    }
-
-    private fun requestPinImageWidgets(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            Toast.makeText(
-                activity,
-                "Thiết bị không hỗ trợ ghim widget; hãy thêm widget ảnh vào màn hình chính.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        val options = Bundle().apply {
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 330)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 200)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 300)
-        }
-        val accepted = runCatching {
-            AppWidgetManager.getInstance(activity).requestPinAppWidget(
-                ComponentName(activity, GlassImageWidget::class.java),
-                options,
-                PendingIntent.getBroadcast(
-                    activity,
-                    0,
-                    Intent(ACTION_RESTORE_IMAGE_WIDGETS).setPackage(activity.packageName),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-            )
-        }.getOrDefault(false)
-        Toast.makeText(
-            activity,
-            if (accepted) {
-                "Hãy xác nhận để thêm widget ảnh vào màn hình chính."
-            } else {
-                "Hãy thêm widget ảnh vào màn hình chính để khôi phục nội dung."
-            },
-            Toast.LENGTH_LONG
-        ).show()
+        restoreBoardWidgets(activity)
     }
 
     private fun restoreBoardWidgets(activity: Activity) {
@@ -2239,19 +2134,6 @@ object AppPrefs {
         return applied
     }
 
-    fun pendingHomeImageWidgets(context: Context): List<PendingImageWidget> {
-        val boardSourceIds = pendingBoardWidgets(context).map { it.sourceId }.toSet()
-        return pendingImageWidgets(context).filterNot { it.sourceId in boardSourceIds }
-    }
-
-    private fun removePendingHomeImageWidgets(context: Context) {
-        val boardSourceIds = pendingBoardWidgets(context).map { it.sourceId }.toSet()
-        savePendingImageWidgets(
-            context,
-            pendingImageWidgets(context).filter { it.sourceId in boardSourceIds }
-        )
-    }
-
     private fun applyImageWidgetPayload(
         context: Context,
         targetId: Int,
@@ -2954,7 +2836,7 @@ object ActionDispatcher {
     fun rotationLabel(context: Context, action: String): String? {
         val label = RotationController.label(context, rotationMode(action) ?: return null)
             ?: return null
-        return context.getString(R.string.action_rotate_360) + " · " + label
+        return "$label (${context.getString(R.string.action_rotate_360)})"
     }
 
     /** Rotation group entry: picks the fixed mode that becomes the real action. */

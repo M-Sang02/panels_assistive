@@ -97,9 +97,20 @@ class WidgetLaunchActivity : Activity() {
             }
         }
 
-        /** "Play music now": resume the assigned app or launch it and send play. */
+        /** "Play music now": resume the card's session, else the assigned app. */
         fun playNow(context: Context) {
             val assigned = AppPrefs.musicWidgetPackage(context)
+            // A paused session the card is still showing wins over the
+            // assigned default, so pausing YouTube Music and pressing Play
+            // continues YouTube Music rather than the default app.
+            val shown = WidgetMedia.shownPackage(context, assigned)
+            if (shown != null && WidgetMedia.resume(context, shown)) {
+                GlassWidgets.refreshMusicSoon(context)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    GlassWidgets.refreshMusicWidgets(context)
+                }, 700L)
+                return
+            }
             if (assigned.isNotEmpty()) {
                 WidgetMedia.playNow(context, assigned)
                 return

@@ -1396,6 +1396,12 @@ class WidgetPanelSettingsActivity : Activity() {
                 glyph = "layout-grid"
             ),
             GlassDialogs.Item(
+                PanelItemType.ACTION,
+                getString(R.string.choose_phone_shortcut),
+                "Xoay màn hình, chuông, trợ lý, điều hướng…",
+                glyph = "zap"
+            ),
+            GlassDialogs.Item(
                 PanelItemType.APP,
                 getString(R.string.choose_app),
                 "Mở ứng dụng đã cài",
