@@ -88,6 +88,7 @@ class FloatBallService : Service() {
     private var popupEditMode = false
     private var popupScroller: android.widget.HorizontalScrollView? = null
     private var popupViewport: ScrollView? = null
+    private var backdropTicker: Runnable? = null
     /** True between hiding the overlays and the scan taking its screenshot. */
     private var screenSearchActive = false
     private var widgetHostListening = false
@@ -2651,7 +2652,7 @@ class FloatBallService : Service() {
             // is on top so the glass can sit on a real blurred backdrop.
             val fallbackRadius = requestedPopupBlurRadius(surface)
             if (fallbackRadius > 0 && !WindowBlur.enabled(this)) {
-                installBlurredBackdrop(
+                startBlurredBackdrop(
                     dialog,
                     window,
                     windowBackground,
@@ -2691,6 +2692,8 @@ class FloatBallService : Service() {
                 }
             }
             dialog.setOnDismissListener {
+                backdropTicker?.let { handler.removeCallbacks(it) }
+                backdropTicker = null
                 if (popupDialog === dialog) {
                     crossWindowBlurListener?.let { listener ->
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2761,6 +2764,156 @@ class FloatBallService : Service() {
                 AppPrefs.popupBlurRadius(this).coerceIn(0, 80)
             else -> 0
         }
+    }
+
+    /**
+     * Picks how the panel blurs its background when the system pipeline is off:
+     * Android 14+ refreshes a window screenshot a few times per second (the
+     * accessibility API rate-limits captures, and blur hides the stepping);
+     * Android 11-13 keeps the single pre-show capture.
+     */
+    private fun startBlurredBackdrop(
+        dialog: Dialog,
+        window: android.view.Window,
+        background: Drawable?,
+        width: Int,
+        height: Int,
+        radius: Int,
+        cornerDp: Int
+    ) {
+        if (Build.VERSION.SDK_INT >= 34 && AccessibilityActionService.isEnabled(this)) {
+            startLiveBackdrop(dialog, window, background, radius, cornerDp)
+            return
+        }
+        installBlurredBackdrop(dialog, window, background, width, height, radius, cornerDp)
+    }
+
+    /**
+     * Live backdrop: takeScreenshotOfWindow grabs only the app window below
+     * the panel, so the panel never captures itself and the blur follows video,
+     * scrolling and animations.
+     */
+    private fun startLiveBackdrop(
+        dialog: Dialog,
+        window: android.view.Window,
+        background: Drawable?,
+        radius: Int,
+        cornerDp: Int
+    ) {
+        val image = BitmapDrawable(resources, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+        val layers = if (background != null) arrayOf<Drawable>(image, background)
+        else arrayOf<Drawable>(image)
+        window.setBackgroundDrawable(LayerDrawable(layers))
+        window.decorView.setPadding(0, 0, 0, 0)
+        val location = IntArray(2)
+        val filter = Paint(Paint.FILTER_BITMAP_FLAG)
+        val tick = object : Runnable {
+            override fun run() {
+                val decor = window.decorView
+                if (!dialog.isShowing || popupDialog !== dialog) {
+                    backdropTicker = null
+                    return
+                }
+                decor.getLocationOnScreen(location)
+                val panelWidth = decor.width
+                val panelHeight = decor.height
+                if (panelWidth <= 0 || panelHeight <= 0) {
+                    handler.postDelayed(this, 400L)
+                    return
+                }
+                AccessibilityActionService.captureWindowFrame(
+                    builder = { shot, bounds ->
+                        runCatching {
+                            drawLiveBackdrop(
+                                shot,
+                                bounds,
+                                location[0],
+                                location[1],
+                                panelWidth,
+                                panelHeight,
+                                radius,
+                                cornerDp,
+                                filter
+                            )
+                        }.getOrNull()
+                    }
+                ) { frame ->
+                    if (frame != null && dialog.isShowing && popupDialog === dialog) {
+                        image.setBitmap(frame)
+                    }
+                    if (dialog.isShowing && popupDialog === dialog) {
+                        handler.postDelayed(this, 340L)
+                    } else {
+                        backdropTicker = null
+                    }
+                }
+            }
+        }
+        backdropTicker = tick
+        handler.post(tick)
+    }
+
+    /**
+     * Maps the panel rectangle into the captured window frame and returns a
+     * blurred, rounded snapshot the size of the panel. The frame may be
+     * window-sized on some ROMs and display-sized on others, so both are
+     * handled by comparing it with the reported window bounds.
+     */
+    private fun drawLiveBackdrop(
+        shot: Bitmap,
+        bounds: android.graphics.Rect,
+        panelLeft: Int,
+        panelTop: Int,
+        panelWidth: Int,
+        panelHeight: Int,
+        radiusDp: Int,
+        cornerDp: Int,
+        filter: Paint
+    ): Bitmap? {
+        if (shot.width < 2 || shot.height < 2) return null
+        val windowSized =
+            kotlin.math.abs(shot.width - bounds.width()) <= 2 &&
+                kotlin.math.abs(shot.height - bounds.height()) <= 2
+        val originX = if (windowSized) bounds.left else 0
+        val originY = if (windowSized) bounds.top else 0
+        val expectedWidth = if (windowSized) bounds.width().coerceAtLeast(1)
+        else resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        val expectedHeight = if (windowSized) bounds.height().coerceAtLeast(1)
+        else resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val scaleX = shot.width.toFloat() / expectedWidth
+        val scaleY = shot.height.toFloat() / expectedHeight
+        val left = ((panelLeft - originX) * scaleX).toInt()
+        val top = ((panelTop - originY) * scaleY).toInt()
+        val srcWidth = (panelWidth * scaleX).toInt().coerceAtLeast(1)
+        val srcHeight = (panelHeight * scaleY).toInt().coerceAtLeast(1)
+        if (left >= shot.width || top >= shot.height ||
+            left + srcWidth <= 0 || top + srcHeight <= 0
+        ) {
+            return null
+        }
+        val smallWidth = (panelWidth / 6).coerceIn(16, 512)
+        val smallHeight = (panelHeight / 6).coerceIn(16, 512)
+        val small = Bitmap.createBitmap(smallWidth, smallHeight, Bitmap.Config.ARGB_8888)
+        Canvas(small).drawBitmap(
+            shot,
+            android.graphics.Rect(left, top, left + srcWidth, top + srcHeight),
+            android.graphics.Rect(0, 0, smallWidth, smallHeight),
+            filter
+        )
+        val pixels = IntArray(smallWidth * smallHeight)
+        small.getPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+        boxBlur(pixels, smallWidth, smallHeight, (radiusDp / 3).coerceIn(1, 24))
+        small.setPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+        val result = Bitmap.createBitmap(panelWidth, panelHeight, Bitmap.Config.ARGB_8888)
+        val out = Canvas(result)
+        val rect = RectF(0f, 0f, result.width.toFloat(), result.height.toFloat())
+        out.clipPath(Path().apply {
+            addRoundRect(rect, dp(cornerDp).toFloat(), dp(cornerDp).toFloat(), Path.Direction.CW)
+        })
+        out.drawBitmap(small, null, rect, filter)
+        // Slight scrim so the glass tint keeps text readable on bright pages.
+        out.drawColor(Color.argb(46, 0, 0, 0))
+        return result
     }
 
     /**

@@ -4013,6 +4013,74 @@ class AccessibilityActionService : AccessibilityService() {
                 )
             }.onFailure { finish(null) }
         }
+
+        /**
+         * Frame of the app window that sits under the panel (Android 14+).
+         * takeScreenshotOfWindow captures the window itself, so our own
+         * translucent overlay is not baked into the frame — this is what makes
+         * a live blurred backdrop possible on ROMs without system blur.
+         * [builder] runs while the hardware buffer is still open and returns the
+         * bitmap to deliver (null on failure).
+         */
+        fun captureWindowFrame(
+            builder: (android.graphics.Bitmap, android.graphics.Rect) -> android.graphics.Bitmap?,
+            callback: (android.graphics.Bitmap?) -> Unit
+        ) {
+            if (Build.VERSION.SDK_INT < 34) {
+                callback(null)
+                return
+            }
+            val service = activeService
+            if (service == null) {
+                callback(null)
+                return
+            }
+            val window = runCatching {
+                service.windows.firstOrNull {
+                    it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        it.isFocused
+                } ?: service.windows.firstOrNull {
+                    it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        it.isActive
+                }
+            }.getOrNull()
+            if (window == null) {
+                callback(null)
+                return
+            }
+            val bounds = android.graphics.Rect()
+            window.getBoundsInScreen(bounds)
+            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun finish(frame: android.graphics.Bitmap?) {
+                if (delivered.compareAndSet(false, true)) callback(frame)
+            }
+            runCatching {
+                service.takeScreenshotOfWindow(
+                    window.id,
+                    service.mainExecutor,
+                    object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(
+                            result: android.accessibilityservice.AccessibilityService.ScreenshotResult
+                        ) {
+                            val frame = runCatching {
+                                // Drawing a HARDWARE bitmap onto a software canvas
+                                // is not supported, so convert before closing the
+                                // buffer and calling the builder.
+                                android.graphics.Bitmap.wrapHardwareBuffer(
+                                    result.hardwareBuffer,
+                                    result.colorSpace
+                                )?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                                    ?.let { software -> builder(software, bounds) }
+                            }.getOrNull()
+                            runCatching { result.hardwareBuffer.close() }
+                            finish(frame)
+                        }
+
+                        override fun onFailure(errorCode: Int) = finish(null)
+                    }
+                )
+            }.onFailure { finish(null) }
+        }
     }
 
 }
