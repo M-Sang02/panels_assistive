@@ -216,6 +216,17 @@ object AppPrefs {
     private const val FILE_NAME = "panels_assistive"
     private const val KEY_FLOAT_BALL_ENABLED = "float_ball_enabled"
     private const val KEY_FLOAT_BALL_HIDDEN_UNTIL = "float_ball_hidden_until"
+    private const val KEY_STATUS_BAR_ENABLED = "status_bar_enabled"
+    private const val KEY_STATUS_BAR_SHOW_WIFI = "status_bar_show_wifi"
+    private const val KEY_STATUS_BAR_SHOW_MOBILE = "status_bar_show_mobile"
+    private const val KEY_STATUS_BAR_SHOW_BATTERY = "status_bar_show_battery"
+    private const val KEY_STATUS_BAR_SHOW_PERCENT = "status_bar_show_percent"
+    private const val KEY_STATUS_BAR_SHOW_NETWORK_TYPE = "status_bar_show_network_type"
+    private const val KEY_STATUS_BAR_POSITION_RIGHT = "status_bar_position_right"
+    private const val KEY_STATUS_BAR_COLOR_MODE = "status_bar_color_mode"
+    private const val KEY_STATUS_BAR_SCALE = "status_bar_scale"
+    private const val KEY_STATUS_BAR_MARGIN = "status_bar_margin"
+    private const val KEY_STATUS_BAR_HIDDEN_ICONS = "status_bar_hidden_icons"
     private const val KEY_START_ON_BOOT = "start_on_boot"
     private const val KEY_CIRCLE_SEARCH_DELAY = "circle_search_delay"
     private const val KEY_CIRCLE_SEARCH_VIBRATE = "circle_search_vibrate"
@@ -426,6 +437,105 @@ object AppPrefs {
 
     fun setFloatBallHiddenUntil(context: Context, until: Long) {
         store(context).edit().putLong(KEY_FLOAT_BALL_HIDDEN_UNTIL, until).apply()
+    }
+
+    // ---- O.status-style status bar indicator ----
+
+    fun statusBarEnabled(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_ENABLED, false)
+
+    fun setStatusBarEnabled(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_ENABLED, enabled).apply()
+    }
+
+    fun statusBarShowWifi(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_SHOW_WIFI, true)
+
+    fun setStatusBarShowWifi(context: Context, show: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_WIFI, show).apply()
+    }
+
+    fun statusBarShowMobile(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_SHOW_MOBILE, true)
+
+    fun setStatusBarShowMobile(context: Context, show: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_MOBILE, show).apply()
+    }
+
+    fun statusBarShowBattery(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_SHOW_BATTERY, true)
+
+    fun setStatusBarShowBattery(context: Context, show: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_BATTERY, show).apply()
+    }
+
+    fun statusBarShowPercent(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_SHOW_PERCENT, true)
+
+    fun setStatusBarShowPercent(context: Context, show: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_PERCENT, show).apply()
+    }
+
+    fun statusBarShowNetworkType(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_SHOW_NETWORK_TYPE, true)
+
+    fun setStatusBarShowNetworkType(context: Context, show: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_NETWORK_TYPE, show).apply()
+    }
+
+    fun statusBarPositionRight(context: Context) =
+        store(context).getBoolean(KEY_STATUS_BAR_POSITION_RIGHT, true)
+
+    fun setStatusBarPositionRight(context: Context, right: Boolean) {
+        store(context).edit().putBoolean(KEY_STATUS_BAR_POSITION_RIGHT, right).apply()
+    }
+
+    const val STATUS_BAR_COLOR_AUTO = "auto"
+    const val STATUS_BAR_COLOR_WHITE = "white"
+    const val STATUS_BAR_COLOR_BLACK = "black"
+
+    fun statusBarColorMode(context: Context): String {
+        val mode = store(context).getString(KEY_STATUS_BAR_COLOR_MODE, STATUS_BAR_COLOR_AUTO)
+        return when (mode) {
+            STATUS_BAR_COLOR_WHITE, STATUS_BAR_COLOR_BLACK -> mode!!
+            else -> STATUS_BAR_COLOR_AUTO
+        }
+    }
+
+    fun setStatusBarColorMode(context: Context, mode: String) {
+        val safe = when (mode) {
+            STATUS_BAR_COLOR_WHITE, STATUS_BAR_COLOR_BLACK -> mode
+            else -> STATUS_BAR_COLOR_AUTO
+        }
+        store(context).edit().putString(KEY_STATUS_BAR_COLOR_MODE, safe).apply()
+    }
+
+    fun statusBarScale(context: Context) =
+        store(context).getInt(KEY_STATUS_BAR_SCALE, 100).coerceIn(80, 130)
+
+    fun setStatusBarScale(context: Context, percent: Int) {
+        store(context).edit().putInt(KEY_STATUS_BAR_SCALE, percent.coerceIn(80, 130)).apply()
+    }
+
+    fun statusBarMarginDp(context: Context) =
+        store(context).getInt(KEY_STATUS_BAR_MARGIN, 6).coerceIn(0, 40)
+
+    fun setStatusBarMarginDp(context: Context, dp: Int) {
+        store(context).edit().putInt(KEY_STATUS_BAR_MARGIN, dp.coerceIn(0, 40)).apply()
+    }
+
+    fun statusBarHiddenIcons(context: Context): Set<String> =
+        store(context).getStringSet(KEY_STATUS_BAR_HIDDEN_ICONS, emptySet())?.toSet()
+            ?: emptySet()
+
+    fun setStatusBarHiddenIcon(context: Context, key: String, hidden: Boolean) {
+        val current = statusBarHiddenIcons(context).toMutableSet()
+        if (hidden) current.add(key) else current.remove(key)
+        store(context).edit().putStringSet(KEY_STATUS_BAR_HIDDEN_ICONS, current).apply()
+    }
+
+    fun setStatusBarHiddenIcons(context: Context, keys: Set<String>) {
+        store(context).edit().putStringSet(KEY_STATUS_BAR_HIDDEN_ICONS, keys.toSet()).apply()
     }
 
     fun startOnBoot(context: Context) =

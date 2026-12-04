@@ -13,6 +13,9 @@ class BootReceiver : BroadcastReceiver() {
             // "problem loading widget" panel gets fresh RemoteViews at once.
             WidgetLevelObserver.ensure(context.applicationContext)
             GlassWidgets.refreshAll(context.applicationContext)
+            if (AppPrefs.statusBarEnabled(context) && Settings.canDrawOverlays(context)) {
+                StatusBarService.start(context)
+            }
             return
         }
         if (action != Intent.ACTION_BOOT_COMPLETED &&
@@ -29,6 +32,11 @@ class BootReceiver : BroadcastReceiver() {
             Settings.canDrawOverlays(context)
         ) {
             FloatBallService.start(context)
+        }
+        // The status bar chip is a foreground service as well; O.status keeps
+        // it alive across reboots, so restore it whenever it is enabled.
+        if (AppPrefs.statusBarEnabled(context) && Settings.canDrawOverlays(context)) {
+            StatusBarService.start(context)
         }
     }
 }

@@ -100,6 +100,16 @@ class SettingsScreen(private val activity: Activity) {
         }
 
         addRow(
+            icon = "battery-charging",
+            title = "Thanh trạng thái",
+            subtitle = "Chỉ báo pin, Wi-Fi, sóng và ẩn biểu tượng",
+            checked = AppPrefs.statusBarEnabled(activity),
+            onChecked = ::setStatusBarEnabled
+        ) {
+            activity.startActivity(Intent(activity, StatusBarSettingsActivity::class.java))
+        }
+
+        addRow(
             icon = "hand",
             title = "Thao tác và cử chỉ",
             subtitle = "Chạm, chạm đôi, chạm ba, nhấn giữ, ô cài đặt nhanh"
@@ -316,6 +326,22 @@ class SettingsScreen(private val activity: Activity) {
         return row
     }
 
+    private fun setStatusBarEnabled(enabled: Boolean) {
+        AppPrefs.setStatusBarEnabled(activity, enabled)
+        if (!enabled) {
+            StatusBarService.stop(activity)
+        } else if (Settings.canDrawOverlays(activity)) {
+            StatusBarService.start(activity)
+        } else {
+            activity.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${activity.packageName}")
+                )
+            )
+        }
+    }
+
     private fun setFloatBallEnabled(enabled: Boolean) {
         if (!enabled) {
             FloatBallService.stop(activity)
@@ -460,7 +486,7 @@ object PermissionGuide {
     fun items(activity: Activity): List<Item> = buildList {
         add(Item(
             "layers", "Hiển thị trên ứng dụng khác",
-            "Bóng nổi, bảng nổi và thanh độ sáng",
+            "Bóng nổi, bảng nổi, thanh độ sáng và thanh trạng thái",
             Settings.canDrawOverlays(activity),
             ::openOverlay
         ))

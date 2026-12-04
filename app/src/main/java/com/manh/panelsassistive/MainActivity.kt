@@ -52,6 +52,14 @@ class MainActivity : Activity() {
         if (AppPrefs.takePendingOverlayEnable(this) && Settings.canDrawOverlays(this)) {
             FloatBallService.start(this)
         }
+        if (AppPrefs.statusBarEnabled(this)) {
+            if (!Settings.canDrawOverlays(this)) {
+                AppPrefs.setStatusBarEnabled(this, false)
+                StatusBarService.stop(this)
+            } else if (!StatusBarService.running) {
+                StatusBarService.start(this)
+            }
+        }
         if (AppPrefs.applyPendingImageWidgets(this) > 0) {
             GlassWidgets.refreshAll(this)
             Toast.makeText(this, "Đã khôi phục nội dung widget ảnh.", Toast.LENGTH_SHORT).show()

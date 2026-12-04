@@ -347,6 +347,10 @@
     <string name="float_ball_notification_title">Bóng nổi đang hoạt động</string>
     <string name="float_ball_notification_text">Chạm bóng nổi để thực hiện thao tác đã gán.</string>
     <string name="float_ball_fgs_subtype">Phím tắt hỗ trợ và bảng tiện ích nổi do người dùng bật</string>
+    <string name="status_bar_fgs_subtype">Chỉ báo thanh trạng thái do người dùng bật</string>
+    <string name="status_bar_notification_channel">Chỉ báo thanh trạng thái</string>
+    <string name="status_bar_notification_title">Chỉ báo thanh trạng thái đang bật</string>
+    <string name="status_bar_notification_text">Hiển thị pin, Wi-Fi và sóng di động trên thanh trạng thái.</string>
     <string name="accessibility_service_description">Chỉ thực hiện thao tác điều hướng hệ thống mà bạn gán, chẳng hạn mở bảng thông báo. Đồng thời đọc tên gói ứng dụng đang mở để tự ẩn bóng nổi trong ứng dụng thuộc danh sách đen.</string>
 
     <string name="float_ball_static_image">Ảnh tĩnh</string>

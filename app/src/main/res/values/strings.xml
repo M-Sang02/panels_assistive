@@ -350,6 +350,10 @@
     <string name="float_ball_notification_title">Float Ball is active</string>
     <string name="float_ball_notification_text">Tap the floating shortcut to run its assigned action.</string>
     <string name="float_ball_fgs_subtype">User-enabled floating assistive shortcut and widget popup</string>
+    <string name="status_bar_fgs_subtype">User-enabled status bar indicator overlay</string>
+    <string name="status_bar_notification_channel">Status bar indicator</string>
+    <string name="status_bar_notification_title">Status bar indicator is active</string>
+    <string name="status_bar_notification_text">Shows battery, Wi-Fi and mobile signal in the status bar.</string>
     <string name="accessibility_service_description">Performs only system navigation actions you assign, such as opening the notification shade. It also reads the package name of the foreground app to hide the floating shortcut in apps on your blacklist.</string>
 
     <string name="float_ball_static_image">Static image</string>
