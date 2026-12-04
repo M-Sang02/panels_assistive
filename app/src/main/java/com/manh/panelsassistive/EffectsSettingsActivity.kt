@@ -168,6 +168,11 @@ class EffectsSettingsActivity : Activity() {
         }
         addView(label(message, 12, GlassUi.ACCENT).apply { setPadding(0, dp(4), 0, dp(6)) })
         addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
+        if (accessibilityOn) {
+            addView(hint(
+                "Ảnh nền tự cập nhật khoảng 3 lần/giây (giới hạn của API Trợ năng) và được chuyển mờ dần giữa các khung; chỉ làm mờ hệ thống mới đạt 60fps."
+            ))
+        }
         if (powerSaving) {
             addView(GlassUi.actionButton(
                 this@EffectsSettingsActivity,

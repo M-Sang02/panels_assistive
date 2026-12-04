@@ -2792,6 +2792,14 @@ class FloatBallService : Service() {
      * Live backdrop: takeScreenshotOfWindow grabs only the app window below
      * the panel, so the panel never captures itself and the blur follows video,
      * scrolling and animations.
+     *
+     * The accessibility service accepts one capture per window every 333 ms
+     * (ACCESSIBILITY_TAKE_SCREENSHOT_REQUEST_INTERVAL_TIMES_MS), so the frame
+     * rate is capped near 3 fps — MediaProjection could go faster but would
+     * capture the panel itself and feed the blur back into its own backdrop.
+     * Two image layers are kept: each new frame is dissolved over the previous
+     * one for the whole cycle instead of snapping, and the next capture is
+     * scheduled from the start of the previous one so latency does not stack.
      */
     private fun startLiveBackdrop(
         dialog: Dialog,
@@ -2800,13 +2808,16 @@ class FloatBallService : Service() {
         radius: Int,
         cornerDp: Int
     ) {
-        val image = BitmapDrawable(resources, Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
-        val layers = if (background != null) arrayOf<Drawable>(image, background)
-        else arrayOf<Drawable>(image)
+        val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val older = BitmapDrawable(resources, blank)
+        val newer = BitmapDrawable(resources, blank).apply { alpha = 0 }
+        val layers = if (background != null) arrayOf<Drawable>(older, newer, background)
+        else arrayOf<Drawable>(older, newer)
         window.setBackgroundDrawable(LayerDrawable(layers))
         window.decorView.setPadding(0, 0, 0, 0)
         val location = IntArray(2)
         val filter = Paint(Paint.FILTER_BITMAP_FLAG)
+        var fade: android.animation.ValueAnimator? = null
         val tick = object : Runnable {
             override fun run() {
                 val decor = window.decorView
@@ -2821,6 +2832,7 @@ class FloatBallService : Service() {
                     handler.postDelayed(this, 400L)
                     return
                 }
+                val startedAt = SystemClock.uptimeMillis()
                 AccessibilityActionService.captureWindowFrame(
                     builder = { shot, bounds ->
                         runCatching {
@@ -2838,11 +2850,35 @@ class FloatBallService : Service() {
                         }.getOrNull()
                     }
                 ) { frame ->
-                    if (frame != null && dialog.isShowing && popupDialog === dialog) {
-                        image.setBitmap(frame)
+                    val showing = dialog.isShowing && popupDialog === dialog
+                    if (frame != null && showing) {
+                        // cancel() ends the previous fade right away and promotes
+                        // its frame to the base layer, so the base is never older
+                        // than the last complete capture.
+                        fade?.cancel()
+                        newer.setBitmap(frame)
+                        newer.alpha = 0
+                        val animation = android.animation.ValueAnimator.ofInt(0, 255)
+                        animation.duration = 320L
+                        animation.addUpdateListener {
+                            newer.alpha = it.animatedValue as Int
+                        }
+                        animation.addListener(object : android.animation.AnimatorListenerAdapter() {
+                            override fun onAnimationEnd(animator: android.animation.Animator) {
+                                older.setBitmap(frame)
+                                newer.alpha = 0
+                                if (fade === animator) fade = null
+                            }
+                        })
+                        fade = animation
+                        animation.start()
                     }
-                    if (dialog.isShowing && popupDialog === dialog) {
-                        handler.postDelayed(this, 340L)
+                    if (showing) {
+                        val elapsed = SystemClock.uptimeMillis() - startedAt
+                        handler.postDelayed(
+                            this,
+                            (345L - elapsed).coerceIn(24L, 345L)
+                        )
                     } else {
                         backdropTicker = null
                     }
