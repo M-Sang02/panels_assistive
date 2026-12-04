@@ -301,7 +301,9 @@ class StatusBarService : Service() {
             manager
         }
         dataTelephony = active
-        val listener = object : PhoneStateListener(handler.looper) {
+        // The Looper constructor is hidden from newer SDK stubs; the no-arg
+        // constructor binds to the current (main) thread's looper instead.
+        val listener = object : PhoneStateListener() {
             override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
                 val level = signalStrength?.level ?: -1
                 snapshot = snapshot.copy(mobileLevel = level.coerceIn(-1, 4))
@@ -342,7 +344,7 @@ class StatusBarService : Service() {
         TelephonyManager.NETWORK_TYPE_NR -> "5G"
         TelephonyManager.NETWORK_TYPE_LTE,
         TelephonyManager.NETWORK_TYPE_IWLAN,
-        TelephonyManager.NETWORK_TYPE_LTE_CA -> "4G"
+        19 -> "4G" // NETWORK_TYPE_LTE_CA (hidden constant)
 
         TelephonyManager.NETWORK_TYPE_HSPAP,
         TelephonyManager.NETWORK_TYPE_HSDPA,
