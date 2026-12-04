@@ -14,6 +14,9 @@ import android.widget.Toast
 import kotlin.math.abs
 
 class FloatBallSettingsActivity : Activity() {
+    /** The Ảnh/GIF chooser stays folded behind the chevron until asked for. */
+    private var iconExpanded = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = GlassUi.PAGE_COLOR
@@ -46,55 +49,152 @@ class FloatBallSettingsActivity : Activity() {
     }
 
     private fun iconCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        val context = this@FloatBallSettingsActivity
+        val mode = AppPrefs.floatBallIconMode(context)
         addView(cardTitle("Biểu tượng"))
+        // One collapsed header like the blur chooser: chevron reveals Ảnh/GIF,
+        // picking one folds the chooser again and shows only that tab's rows.
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(0, dp(6), 0, dp(6))
+            addView(label("Loại biểu tượng", 14, GlassUi.TEXT_PRIMARY))
+            addView(View(context), LinearLayout.LayoutParams(0, dp(1), 1f))
+            addView(label(
+                if (mode == AppPrefs.FloatBallIconMode.GIF) "GIF" else "Ảnh",
+                13,
+                GlassUi.ACCENT,
+                true
+            ).apply { setPadding(0, 0, dp(6), 0) })
+            addView(
+                LucideGlyphView(
+                    context,
+                    if (iconExpanded) "chevron-up" else "chevron-down",
+                    GlassUi.TEXT_SECONDARY
+                ),
+                LinearLayout.LayoutParams(dp(18), dp(18))
+            )
+            setOnClickListener {
+                iconExpanded = !iconExpanded
+                render()
+            }
+        }
+        addView(header)
         addView(hint(currentIconSummary()))
-        addView(GlassUi.actionButton(this@FloatBallSettingsActivity, getString(R.string.float_ball_static_image)) {
-            pickStaticImage()
-        })
-        addView(hint(getString(R.string.float_ball_static_image_hint)))
-        addView(GlassUi.actionButton(this@FloatBallSettingsActivity, getString(R.string.float_ball_gif_image)) {
-            pickGifImage()
-        })
-        val cropButton = GlassUi.actionButton(
-            this@FloatBallSettingsActivity,
-            getString(R.string.crop_float_ball_icon)
-        ) { openCrop(AppPrefs.floatBallIconMode(this@FloatBallSettingsActivity)) }
-        cropButton.visibility = if (
-            (AppPrefs.floatBallIconMode(this@FloatBallSettingsActivity) == AppPrefs.FloatBallIconMode.GIF &&
-                AppPrefs.floatBallGifUri(this@FloatBallSettingsActivity) != null) ||
-            (AppPrefs.floatBallIconMode(this@FloatBallSettingsActivity) == AppPrefs.FloatBallIconMode.STATIC &&
-                AppPrefs.floatBallStaticUris(this@FloatBallSettingsActivity).isNotEmpty())
-        ) View.VISIBLE else View.GONE
-        addView(cropButton)
-        addView(hint(getString(R.string.float_ball_gif_hint)))
-        addView(GlassUi.actionButton(
-            this@FloatBallSettingsActivity,
-            getString(R.string.reset_float_ball_icon)
+        if (iconExpanded) {
+            val tabs = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(4), 0, dp(8))
+            }
+            val options = listOf(
+                AppPrefs.FloatBallIconMode.STATIC to "Ảnh",
+                AppPrefs.FloatBallIconMode.GIF to "GIF"
+            )
+            options.forEachIndexed { index, (key, text) ->
+                tabs.addView(
+                    iconTab(text, mode == key) {
+                        AppPrefs.setFloatBallIconMode(context, key)
+                        iconExpanded = false
+                        updateFloatBall()
+                        render()
+                    },
+                    LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                        if (index != 0) marginStart = dp(6)
+                    }
+                )
+            }
+            addView(tabs)
+        }
+        if (mode == AppPrefs.FloatBallIconMode.GIF) {
+            addView(gifTabContent())
+        } else {
+            addView(staticTabContent())
+        }
+    }
+
+    /** Ảnh tab: default icon first, replacement image right below it. */
+    private fun staticTabContent(): LinearLayout {
+        val context = this@FloatBallSettingsActivity
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val hasImage = AppPrefs.floatBallStaticUris(context).isNotEmpty()
+        controls.addView(GlassUi.actionButton(
+            context,
+            "Dùng ảnh mặc định",
+            prominent = !hasImage
         ) {
             GlassDialogs.confirm(
-                this@FloatBallSettingsActivity,
+                context,
                 getString(R.string.reset_float_ball_icon),
                 getString(R.string.reset_float_ball_icon_confirmation)
             ) {
-                AppPrefs.clearFloatBallIcon(this@FloatBallSettingsActivity)
+                AppPrefs.clearFloatBallIcon(context)
                 updateFloatBall()
                 render()
             }
-        })
-        val gifControls = gifAnimationControls().apply {
-            visibility = if (
-                AppPrefs.floatBallIconMode(this@FloatBallSettingsActivity) == AppPrefs.FloatBallIconMode.GIF
-            ) View.VISIBLE else View.GONE
+        }, rowParams(top = 0))
+        controls.addView(hint("Bóng nổi dùng biểu tượng có sẵn của Panels."))
+        controls.addView(GlassUi.actionButton(
+            context,
+            "Dùng ảnh thay thế",
+            prominent = hasImage
+        ) {
+            pickStaticImage()
+        }, rowParams())
+        controls.addView(hint(getString(R.string.float_ball_static_image_hint)))
+        if (hasImage) {
+            controls.addView(GlassUi.actionButton(
+                context,
+                getString(R.string.crop_float_ball_icon)
+            ) { openCrop(AppPrefs.FloatBallIconMode.STATIC) }, rowParams())
         }
-        val slideshowControls = slideshowControls().apply {
-            visibility = if (
-                AppPrefs.floatBallIconMode(this@FloatBallSettingsActivity) == AppPrefs.FloatBallIconMode.STATIC &&
-                AppPrefs.floatBallStaticUris(this@FloatBallSettingsActivity).size >= 2
-            ) View.VISIBLE else View.GONE
+        if (AppPrefs.floatBallStaticUris(context).size >= 2) {
+            controls.addView(slideshowControls())
         }
-        addView(gifControls)
-        addView(slideshowControls)
+        return controls
     }
+
+    /** GIF tab: replace the GIF here, with its playback and freeze options. */
+    private fun gifTabContent(): LinearLayout {
+        val context = this@FloatBallSettingsActivity
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val hasGif = AppPrefs.floatBallGifUri(context) != null
+        controls.addView(GlassUi.actionButton(
+            context,
+            if (hasGif) "Thay ảnh GIF" else "Dùng ảnh GIF",
+            prominent = !hasGif
+        ) {
+            pickGifImage()
+        }, rowParams(top = 0))
+        controls.addView(hint(getString(R.string.float_ball_gif_hint)))
+        if (hasGif) {
+            controls.addView(GlassUi.actionButton(
+                context,
+                getString(R.string.crop_float_ball_icon)
+            ) { openCrop(AppPrefs.FloatBallIconMode.GIF) }, rowParams())
+        }
+        controls.addView(gifAnimationControls(), rowParams())
+        return controls
+    }
+
+    private fun iconTab(text: String, selected: Boolean, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setTextColor(if (selected) GlassUi.ACCENT else GlassUi.TEXT_MUTED)
+            background = GlassUi.tabSurface(this@FloatBallSettingsActivity, selected)
+            setOnClickListener { onClick() }
+        }
+
+    private fun rowParams(top: Int = 6): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(top) }
 
     private fun currentIconSummary(): String = when (AppPrefs.floatBallIconMode(this)) {
         AppPrefs.FloatBallIconMode.GIF ->

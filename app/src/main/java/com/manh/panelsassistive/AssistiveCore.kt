@@ -398,11 +398,15 @@ object AppPrefs {
      *    instead of switching on its own;
      *  - [BLUR_MODE_ACCESSIBILITY]: always the Trợ năng screenshot backdrop;
      *  - [BLUR_MODE_DEVELOPER]: only the system blur, gated on the
-     *    "Cho phép làm mờ cửa sổ" developer switch, never screenshots.
+     *    "Cho phép làm mờ cửa sổ" developer switch, never screenshots;
+     *  - [BLUR_MODE_SHIZUKU]: like the system blur, but Shizuku re-issues
+     *    "wm disable-blur 0" on every panel open for ROMs that switch the
+     *    developer toggle off on their own (One UI).
      */
     const val BLUR_MODE_AUTO = "auto"
     const val BLUR_MODE_ACCESSIBILITY = "accessibility"
     const val BLUR_MODE_DEVELOPER = "developer"
+    const val BLUR_MODE_SHIZUKU = "shizuku"
 
     val panelPalette = intArrayOf(
         0xFF152438.toInt(), 0xFF182A3A.toInt(), 0xFF1E3042.toInt(),
@@ -1444,7 +1448,8 @@ object AppPrefs {
         require(
             mode == BLUR_MODE_AUTO ||
                 mode == BLUR_MODE_ACCESSIBILITY ||
-                mode == BLUR_MODE_DEVELOPER
+                mode == BLUR_MODE_DEVELOPER ||
+                mode == BLUR_MODE_SHIZUKU
         )
         store(context).edit().putString(KEY_POPUP_BLUR_MODE, mode).apply()
     }

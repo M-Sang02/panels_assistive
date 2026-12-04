@@ -92,6 +92,8 @@ class FloatBallService : Service() {
     private var screenBlurBackdrop: ScreenBlurBackdrop? = null
     /** Panel dialog the backdrop belongs to, so a late dismissal cannot remove a newer one. */
     private var screenBlurBackdropPanel: Dialog? = null
+    /** No dim while the Trợ năng still is being captured, so it is not baked in. */
+    private var backdropCaptureInFlight = false
     /** True between hiding the overlays and the scan taking its screenshot. */
     private var screenSearchActive = false
     private var widgetHostListening = false
@@ -2581,6 +2583,11 @@ class FloatBallService : Service() {
     ) {
         val panelWidth = minOf(width, (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(height, (resources.displayMetrics.heightPixels - dp(64)).coerceAtLeast(dp(1)))
+        // One UI and similar ROMs drop the developer blur toggle on their own;
+        // Shizuku re-arms it right before the panel so the native blur works.
+        if (AppPrefs.popupBlurMode(this) == AppPrefs.BLUR_MODE_SHIZUKU) {
+            FloatingApps.shizukuShell("wm disable-blur 0")
+        }
         // GlassOverlayDialog is translucent: DecorView only enables background
         // blur when Window.isTranslucent(), so a normal dialog theme silently
         // clamps the panel-scope blur radius to 0.
@@ -2599,6 +2606,29 @@ class FloatBallService : Service() {
             if (scalePanel) {
                 freeformContainer.scaleX = 0.95f
                 freeformContainer.scaleY = 0.95f
+            }
+        }
+        // The Trợ năng backdrop is a screenshot taken after show(); the panel
+        // has to stay invisible until that still is in place, otherwise the
+        // panel is captured inside its own backdrop and shows up as a ghost.
+        var contentRevealed = false
+        val revealContent = { animated: Boolean ->
+            if (!contentRevealed) {
+                contentRevealed = true
+                if (animated && animateIn) {
+                    val animation = freeformContainer.animate()
+                        .alpha(1f)
+                        .setDuration(200L)
+                        .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    if (scalePanel) animation.scaleX(1f).scaleY(1f)
+                    animation.start()
+                } else {
+                    freeformContainer.alpha = 1f
+                    if (scalePanel) {
+                        freeformContainer.scaleX = 1f
+                        freeformContainer.scaleY = 1f
+                    }
+                }
             }
         }
         dialog.setContentView(freeformContainer)
@@ -2655,16 +2685,33 @@ class FloatBallService : Service() {
                         View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             }
-            applyPopupBlur(window, surface)
             // "Dùng Trợ năng" paints a real blurred backdrop. Panel scope keeps
             // it inside the window background; screen scope needs a full-screen
             // layer under the panel because there is no FLAG_BLUR_BEHIND pass.
             val fallbackRadius = requestedPopupBlurRadius(surface)
             val screenshotBackdrop = fallbackRadius > 0 && blurScreenshotFallbackNeeded()
+            // While the still is being taken the window must not dim the
+            // screen: otherwise the dim is baked into the capture and then
+            // applied a second time on top of the backdrop (darker, muddier
+            // than the default mode).
+            backdropCaptureInFlight = screenshotBackdrop
+            applyPopupBlur(window, surface)
+            if (screenshotBackdrop) {
+                freeformContainer.alpha = 0f
+                if (scalePanel) {
+                    freeformContainer.scaleX = 0.95f
+                    freeformContainer.scaleY = 0.95f
+                }
+            }
+            val settleBackdrop = {
+                backdropCaptureInFlight = false
+                dialog.window?.let { applyPopupBlur(it, surface) }
+                revealContent(true)
+            }
             if (screenshotBackdrop &&
                 blurScopeOf(surface) == AppPrefs.BLUR_SCOPE_SCREEN
             ) {
-                prepareScreenBlurBackdrop(surface, dialog)
+                prepareScreenBlurBackdrop(surface, dialog, settleBackdrop)
             } else if (screenshotBackdrop) {
                 startBlurredBackdrop(
                     dialog,
@@ -2673,8 +2720,13 @@ class FloatBallService : Service() {
                     panelWidth,
                     panelHeight,
                     fallbackRadius,
-                    cornerDp
+                    cornerDp,
+                    settleBackdrop
                 )
+            }
+            if (screenshotBackdrop) {
+                // A capture that never lands must not leave an invisible panel.
+                handler.postDelayed({ settleBackdrop() }, 700L)
             }
             var panelDownRawX = 0f
             var panelDownRawY = 0f
@@ -2706,6 +2758,7 @@ class FloatBallService : Service() {
                 }
             }
             dialog.setOnDismissListener {
+                backdropCaptureInFlight = false
                 if (screenBlurBackdropPanel === dialog) {
                     screenBlurBackdrop?.detach()
                     screenBlurBackdrop = null
@@ -2744,15 +2797,16 @@ class FloatBallService : Service() {
                         applyPopupBlur(shown, surface)
                     }
                 }
+                if (AppPrefs.popupBlurMode(this) == AppPrefs.BLUR_MODE_SHIZUKU) {
+                    // The shell flip can land just after the first layout.
+                    handler.postDelayed({
+                        if (dialog.isShowing && popupDialog === dialog) {
+                            applyPopupBlur(shown, surface)
+                        }
+                    }, 300L)
+                }
             }
-            if (animateIn) {
-                val animation = freeformContainer.animate()
-                    .alpha(1f)
-                    .setDuration(200L)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator())
-                if (scalePanel) animation.scaleX(1f).scaleY(1f)
-                animation.start()
-            }
+            if (!screenshotBackdrop) revealContent(true)
             popupDialog = dialog
             popup = view
             overlaySurface = surface
@@ -2771,11 +2825,13 @@ class FloatBallService : Service() {
             bringFloatBallToFront()
         } catch (error: WindowManager.BadTokenException) {
             Log.e(TAG, "Unable to display assistive panel", error)
+            backdropCaptureInFlight = false
             screenBlurBackdrop?.detach()
             screenBlurBackdrop = null
             Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
         } catch (error: SecurityException) {
             Log.e(TAG, "Overlay permission was revoked before the panel appeared", error)
+            backdropCaptureInFlight = false
             screenBlurBackdrop?.detach()
             screenBlurBackdrop = null
             AppPrefs.setFloatBallEnabled(this, false)
@@ -2873,9 +2929,19 @@ class FloatBallService : Service() {
         width: Int,
         height: Int,
         radius: Int,
-        cornerDp: Int
+        cornerDp: Int,
+        onSettled: () -> Unit
     ) {
-        installBlurredBackdrop(dialog, window, background, width, height, radius, cornerDp)
+        installBlurredBackdrop(
+            dialog,
+            window,
+            background,
+            width,
+            height,
+            radius,
+            cornerDp,
+            onSettled
+        )
     }
 
     /** Blur scope for a surface: widget pages keep their own, panels share one. */
@@ -2893,39 +2959,51 @@ class FloatBallService : Service() {
      * before the panel is shown, so the panel never ends up in its own
      * backdrop, and the image is frozen afterwards (no flicker).
      */
-    private fun prepareScreenBlurBackdrop(surface: OverlaySurface, owner: Dialog?) {
+    private fun prepareScreenBlurBackdrop(
+        surface: OverlaySurface,
+        owner: Dialog?,
+        onSettled: () -> Unit
+    ) {
         screenBlurBackdrop?.detach()
         screenBlurBackdrop = null
         screenBlurBackdropPanel = null
-        if (!blurScreenshotFallbackNeeded()) return
+        if (!blurScreenshotFallbackNeeded()) { onSettled(); return }
         val radius = requestedPopupBlurRadius(surface)
-        if (radius <= 0) return
-        if (blurScopeOf(surface) != AppPrefs.BLUR_SCOPE_SCREEN) return
+        if (radius <= 0) { onSettled(); return }
+        if (blurScopeOf(surface) != AppPrefs.BLUR_SCOPE_SCREEN) { onSettled(); return }
         val backdrop = ScreenBlurBackdrop(this)
         val attached = backdrop.attach()
-        if (!attached) return
+        if (!attached) { onSettled(); return }
         screenBlurBackdrop = backdrop
         screenBlurBackdropPanel = owner
         AccessibilityActionService.captureScreen { shot ->
             val blurred = shot?.let { frame ->
                 runCatching { blurredScreen(frame, radius) }.getOrNull()
             }
-            if (blurred != null) {
-                handler.post {
-                    if (screenBlurBackdrop === backdrop) backdrop.setFrame(blurred)
+            handler.post {
+                if (blurred != null && screenBlurBackdrop === backdrop) {
+                    backdrop.setFrame(blurred)
                 }
+                onSettled()
             }
         }
     }
 
-    /** Downscale the display once and box-blur it; the view upscales smoothly. */
+    /**
+     * Downscale the display, then two box passes; the view upscales smoothly.
+     * One pass at 1/6 read as barely blurred next to the system blur at the
+     * same radius, so the still is now smoothed twice at 1/9 to match the
+     * frosted look of the default mode.
+     */
     private fun blurredScreen(source: Bitmap, radiusDp: Int): Bitmap {
-        val smallWidth = (source.width / 6).coerceIn(16, 512)
-        val smallHeight = (source.height / 6).coerceIn(16, 1024)
+        val smallWidth = (source.width / 9).coerceIn(16, 480)
+        val smallHeight = (source.height / 9).coerceIn(16, 1024)
         val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
         val pixels = IntArray(smallWidth * smallHeight)
         small.getPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
-        boxBlur(pixels, smallWidth, smallHeight, (radiusDp / 3).coerceIn(1, 24))
+        val blurRadius = (radiusDp / 3).coerceIn(1, 18)
+        boxBlur(pixels, smallWidth, smallHeight, blurRadius)
+        boxBlur(pixels, smallWidth, smallHeight, blurRadius)
         small.setPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
         return small
     }
@@ -2947,36 +3025,40 @@ class FloatBallService : Service() {
         width: Int,
         height: Int,
         radius: Int,
-        cornerDp: Int
+        cornerDp: Int,
+        onSettled: () -> Unit
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        if (!AccessibilityActionService.isEnabled(this)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) { onSettled(); return }
+        if (!AccessibilityActionService.isEnabled(this)) { onSettled(); return }
         val metrics = resources.displayMetrics
         val left = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
         val top = ((metrics.heightPixels - height) / 2).coerceAtLeast(0)
         AccessibilityActionService.captureScreen { shot ->
-            if (shot == null) return@captureScreen
-            val backdrop = runCatching {
-                val originX = left.coerceIn(0, (shot.width - 1).coerceAtLeast(0))
-                val originY = top.coerceIn(0, (shot.height - 1).coerceAtLeast(0))
-                val cropWidth = minOf(width, shot.width - originX).coerceAtLeast(1)
-                val cropHeight = minOf(height, shot.height - originY).coerceAtLeast(1)
-                val crop = Bitmap.createBitmap(shot, originX, originY, cropWidth, cropHeight)
-                BitmapDrawable(resources, blurredBackdrop(crop, radius, cornerDp))
-            }.getOrNull() ?: return@captureScreen
+            val backdrop = shot?.let { frame ->
+                runCatching {
+                    val originX = left.coerceIn(0, (frame.width - 1).coerceAtLeast(0))
+                    val originY = top.coerceIn(0, (frame.height - 1).coerceAtLeast(0))
+                    val cropWidth = minOf(width, frame.width - originX).coerceAtLeast(1)
+                    val cropHeight = minOf(height, frame.height - originY).coerceAtLeast(1)
+                    val crop = Bitmap.createBitmap(frame, originX, originY, cropWidth, cropHeight)
+                    BitmapDrawable(resources, blurredBackdrop(crop, radius, cornerDp))
+                }.getOrNull()
+            }
             handler.post {
-                if (!dialog.isShowing || popupDialog !== dialog) return@post
-                val layers = if (background != null) arrayOf<Drawable>(backdrop, background)
-                else arrayOf<Drawable>(backdrop)
-                val backdropLayers = LayerDrawable(layers)
-                window.setBackgroundDrawable(backdropLayers)
-                // A new background re-applies its padding to the decor view.
-                window.decorView.setPadding(0, 0, 0, 0)
-                // One soft appearance; after that the snapshot stays put.
-                val fadeIn = android.animation.ValueAnimator.ofInt(0, 255)
-                fadeIn.duration = 180L
-                fadeIn.addUpdateListener { backdropLayers.alpha = it.animatedValue as Int }
-                fadeIn.start()
+                if (backdrop != null && dialog.isShowing && popupDialog === dialog) {
+                    val layers = if (background != null) arrayOf<Drawable>(backdrop, background)
+                    else arrayOf<Drawable>(backdrop)
+                    val backdropLayers = LayerDrawable(layers)
+                    window.setBackgroundDrawable(backdropLayers)
+                    // A new background re-applies its padding to the decor view.
+                    window.decorView.setPadding(0, 0, 0, 0)
+                    // One soft appearance; after that the snapshot stays put.
+                    val fadeIn = android.animation.ValueAnimator.ofInt(0, 255)
+                    fadeIn.duration = 180L
+                    fadeIn.addUpdateListener { backdropLayers.alpha = it.animatedValue as Int }
+                    fadeIn.start()
+                }
+                onSettled()
             }
         }
     }
@@ -3088,7 +3170,11 @@ class FloatBallService : Service() {
         attributes.setBlurBehindRadius(
             if (blurEnabled && !panelOnly) requestedRadius else 0
         )
-        attributes.dimAmount = if (blurEnabled) 0.14f else 0.18f
+        attributes.dimAmount = when {
+            backdropCaptureInFlight -> 0f
+            blurEnabled -> 0.14f
+            else -> 0.18f
+        }
         window.attributes = attributes
         // Cross-window blur is composited below the window surface, so the
         // window background (our glass) has to stay translucent for the blur to

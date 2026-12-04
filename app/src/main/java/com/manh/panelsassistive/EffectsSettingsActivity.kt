@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -100,6 +101,9 @@ class EffectsSettingsActivity : Activity() {
             }
         }
         controls.addView(modeHeader)
+        // Persistent shortcut under the header: stays visible after the guide
+        // window is closed, one tap to the exact system screen.
+        modeShortcutRow(currentMode)?.let { controls.addView(it) }
         val modeRow = LinearLayout(this@EffectsSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (blurModeExpanded) View.VISIBLE else View.GONE
@@ -108,7 +112,8 @@ class EffectsSettingsActivity : Activity() {
         val modeOptions = listOf(
             AppPrefs.BLUR_MODE_AUTO to "Mặc định",
             AppPrefs.BLUR_MODE_ACCESSIBILITY to "Dùng Trợ năng",
-            AppPrefs.BLUR_MODE_DEVELOPER to "Dùng nhà phát triển"
+            AppPrefs.BLUR_MODE_DEVELOPER to "Dùng nhà phát triển",
+            AppPrefs.BLUR_MODE_SHIZUKU to "Dùng Shizuku"
         )
         modeOptions.forEachIndexed { index, (key, text) ->
             val selected = currentMode == key
@@ -119,12 +124,14 @@ class EffectsSettingsActivity : Activity() {
                     FloatBallService.refreshPopupAppearance(this@EffectsSettingsActivity)
                     render()
                     // Selecting a mode whose prerequisite is off opens a small
-                    // glass window with the settings link and how-to steps.
+                    // opaque window with the link and how-to steps.
                     val missing = when (key) {
                         AppPrefs.BLUR_MODE_ACCESSIBILITY ->
                             !AccessibilityActionService.isEnabled(this@EffectsSettingsActivity)
                         AppPrefs.BLUR_MODE_DEVELOPER ->
                             !WindowBlur.enabled(this@EffectsSettingsActivity)
+                        AppPrefs.BLUR_MODE_SHIZUKU ->
+                            !FloatingApps.shizukuReady()
                         else -> false
                     }
                     if (missing) showBlurModeHelp(key)
@@ -144,6 +151,8 @@ class EffectsSettingsActivity : Activity() {
                     "Chụp nền một lần khi mở bảng rồi giữ nguyên nên nền mờ ổn định, không nhấp nháy; cần bật Trợ năng cho Panels."
                 AppPrefs.BLUR_MODE_DEVELOPER ->
                     "Chỉ dùng làm mờ của hệ thống nên mượt nhất: bật \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển. Panels không chụp nền ở chế độ này."
+                AppPrefs.BLUR_MODE_SHIZUKU ->
+                    "Như làm mờ hệ thống nhưng Panels nhờ Shizuku bật lại \"wm disable-blur 0\" mỗi lần mở bảng, dành cho máy tự tắt công tắc làm mờ (vd One UI)."
                 else ->
                     "Chỉ dùng làm mờ hệ thống. Khi hệ thống tắt làm mờ, bảng dùng kính đặc và Panels hỏi bạn có muốn thử Dùng Trợ năng không, không tự đổi."
             }
@@ -252,6 +261,8 @@ class EffectsSettingsActivity : Activity() {
                 "Tiết kiệm pin đang bật nên hệ thống tạm ngừng làm mờ."
             animationsOff ->
                 "Hiệu ứng chuyển động đang tắt (Giảm chuyển động/Tùy chọn nhà phát triển) nên hệ thống tạm ngừng làm mờ."
+            AppPrefs.popupBlurMode(this@EffectsSettingsActivity) == AppPrefs.BLUR_MODE_SHIZUKU ->
+                "Làm mờ đang tắt. Ở chế độ Dùng Shizuku, Panels tự chạy \"wm disable-blur 0\" mỗi lần mở bảng; hãy chắc Shizuku đang chạy và đã cấp quyền cho Panels."
             else ->
                 "Hệ thống đang không bật làm mờ cửa sổ. Panels dùng đúng cơ chế làm mờ của Gboard (setBackgroundBlurRadius, Android 12+) nên chỉ cần mục \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển đang bật."
         }
@@ -418,7 +429,56 @@ class EffectsSettingsActivity : Activity() {
     private fun blurModeLabel(mode: String): String = when (mode) {
         AppPrefs.BLUR_MODE_ACCESSIBILITY -> "Trợ năng"
         AppPrefs.BLUR_MODE_DEVELOPER -> "Nhà phát triển"
+        AppPrefs.BLUR_MODE_SHIZUKU -> "Shizuku"
         else -> "Mặc định"
+    }
+
+    /** One-tap row to the exact system screen for the selected mode. */
+    private fun modeShortcutRow(mode: String): LinearLayout? {
+        val (text, action) = when (mode) {
+            AppPrefs.BLUR_MODE_ACCESSIBILITY ->
+                "Lối tắt: mở Cài đặt Trợ năng" to Settings.ACTION_ACCESSIBILITY_SETTINGS
+            AppPrefs.BLUR_MODE_DEVELOPER ->
+                "Lối tắt: mở Tùy chọn nhà phát triển" to
+                    Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            AppPrefs.BLUR_MODE_SHIZUKU -> "Lối tắt: mở Shizuku / cấp quyền" to null
+            else -> return null
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+            background = GlassUi.fieldBackground(this@EffectsSettingsActivity, 14)
+            isClickable = true
+            isFocusable = true
+            addView(
+                label(text, 12, GlassUi.ACCENT),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(label("›", 15, GlassUi.ACCENT))
+            setOnClickListener {
+                if (action != null) openSystemSettings(action) else openShizuku()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(40)
+            ).apply { topMargin = dp(6) }
+        }
+    }
+
+    private fun openShizuku() {
+        HideFromRecents.beginExternalResult()
+        val intent = packageManager.getLaunchIntentForPackage(FloatingApps.SHIZUKU_PACKAGE)
+            ?: Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://shizuku.rikka.app/download/")
+            )
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
+            Toast.makeText(this, "Chưa mở được Shizuku, hãy cài Shizuku trước.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /**
@@ -428,33 +488,36 @@ class EffectsSettingsActivity : Activity() {
      */
     private fun showBlurModeHelp(mode: String) {
         val accessibilityMode = mode == AppPrefs.BLUR_MODE_ACCESSIBILITY
+        val shizukuMode = mode == AppPrefs.BLUR_MODE_SHIZUKU
+        val title = when {
+            accessibilityMode -> "Bật Trợ năng cho Panels"
+            shizukuMode -> "Bật Shizuku để ép làm mờ"
+            else -> "Bật làm mờ nhà phát triển"
+        }
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            attributes = attributes.apply { dimAmount = 0.55f }
+            attributes = attributes.apply { dimAmount = 0.6f }
             setGravity(Gravity.CENTER)
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GlassUi.glassSurface(this@EffectsSettingsActivity, 22)
+            // Opaque card: the translucent glass let the settings behind show
+            // through and made the steps hard to read.
+            background = solidDialogCard(22)
             setPadding(dp(18), dp(14), dp(18), dp(14))
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
-                label(
-                    if (accessibilityMode) "Bật Trợ năng cho Panels" else "Bật làm mờ nhà phát triển",
-                    17,
-                    GlassUi.TEXT_PRIMARY,
-                    true
-                ),
+                label(title, 17, GlassUi.TEXT_PRIMARY, true),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
             val close = FrameLayout(this@EffectsSettingsActivity).apply {
-                background = GlassUi.glassSurface(this@EffectsSettingsActivity, 16)
+                background = GlassUi.fieldBackground(this@EffectsSettingsActivity, 16)
                 isClickable = true
                 isFocusable = true
                 contentDescription = "Đóng"
@@ -468,22 +531,29 @@ class EffectsSettingsActivity : Activity() {
         }
         card.addView(header)
         card.addView(label(
-            if (accessibilityMode) {
-                "Chế độ Dùng Trợ năng cần quyền Trợ năng để Panels tự chụp nền và làm mờ."
-            } else {
-                "Chế độ Dùng nhà phát triển chỉ dùng làm mờ của hệ thống, cần bật công tắc bên dưới."
+            when {
+                accessibilityMode ->
+                    "Chế độ Dùng Trợ năng cần quyền Trợ năng để Panels tự chụp nền và làm mờ."
+                shizukuMode ->
+                    "Chế độ Dùng Shizuku ép bật lại làm mờ hệ thống trên máy tự tắt công tắc (vd One UI)."
+                else ->
+                    "Chế độ Dùng nhà phát triển chỉ dùng làm mờ của hệ thống, cần bật công tắc bên dưới."
             },
             12,
             GlassUi.TEXT_SECONDARY
         ).apply { setPadding(0, dp(8), 0, dp(2)) })
-        val steps = if (accessibilityMode) {
-            listOf(
+        val steps = when {
+            accessibilityMode -> listOf(
                 "1. Mở Cài đặt → Trợ năng (Hỗ trợ tiếp cận).",
                 "2. Chọn Panels trong danh sách ứng dụng đã tải.",
                 "3. Bật công tắc và đồng ý cho phép."
             )
-        } else {
-            listOf(
+            shizukuMode -> listOf(
+                "1. Cài Shizuku và khởi động dịch vụ (Wireless debugging hoặc root).",
+                "2. Mở Shizuku → cấp quyền cho Panels khi được hỏi.",
+                "3. Chọn lại Dùng Shizuku; mỗi lần mở bảng Panels tự chạy \"wm disable-blur 0\"."
+            )
+            else -> listOf(
                 "1. Cài đặt → Giới thiệu điện thoại → nhấn Số bản dựng 7 lần nếu chưa có Tùy chọn nhà phát triển.",
                 "2. Mở Tùy chọn nhà phát triển → bật \"Cho phép làm mờ cửa sổ\".",
                 "3. Giữ hiệu ứng chuyển động bật và tạm tắt tiết kiệm pin khi dùng."
@@ -494,15 +564,32 @@ class EffectsSettingsActivity : Activity() {
                 setPadding(0, dp(3), 0, dp(3))
             })
         }
+        if (shizukuMode && FloatingApps.shizukuInstalled(this) && !FloatingApps.shizukuReady()) {
+            card.addView(GlassUi.actionButton(this, "Cấp quyền Shizuku") {
+                dialog.dismiss()
+                val ready = FloatingApps.requestShizukuPermission(this)
+                Toast.makeText(
+                    this,
+                    if (ready) "Shizuku đã sẵn sàng." else "Làm theo hướng dẫn của Shizuku để cấp quyền.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                render()
+            })
+        }
         card.addView(GlassUi.actionButton(
             this,
-            if (accessibilityMode) "Mở cài đặt Trợ năng" else "Mở Tùy chọn nhà phát triển"
+            when {
+                accessibilityMode -> "Mở cài đặt Trợ năng"
+                shizukuMode -> "Mở Shizuku"
+                else -> "Mở Tùy chọn nhà phát triển"
+            }
         ) {
             dialog.dismiss()
-            openSystemSettings(
-                if (accessibilityMode) Settings.ACTION_ACCESSIBILITY_SETTINGS
-                else Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
-            )
+            when {
+                accessibilityMode -> openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                shizukuMode -> openShizuku()
+                else -> openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            }
         })
         dialog.setContentView(card)
         dialog.setCanceledOnTouchOutside(true)
@@ -513,6 +600,16 @@ class EffectsSettingsActivity : Activity() {
             WindowManager.LayoutParams.WRAP_CONTENT
         )
     }
+
+    /** Fully opaque dialog surface so the text stays readable over any app. */
+    private fun solidDialogCard(radiusDp: Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.argb(252, 20, 27, 39), Color.argb(252, 13, 20, 30))
+        ).apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1).coerceAtLeast(1), Color.argb(64, 255, 255, 255))
+        }
 
     private fun cardHeader(icon: String, title: String): LinearLayout =
         LinearLayout(this).apply {

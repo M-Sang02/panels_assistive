@@ -524,7 +524,7 @@ class WidgetPanelSettingsActivity : Activity() {
             addView(GlassUi.divider(this@WidgetPanelSettingsActivity))
             addView(text("Làm mờ nền bảng", 13, secondary, true))
             addView(text(
-                "Tách riêng với mục Hiệu ứng và chỉ áp dụng cho bảng đang chọn; có thể chọn mờ toàn màn hình hoặc chỉ trong phạm vi bảng. Cách kích hoạt (mặc định/Trợ năng/nhà phát triển) dùng chung trong Hiệu ứng.",
+                "Tách riêng với mục Hiệu ứng và chỉ áp dụng cho bảng đang chọn; có thể chọn mờ toàn màn hình hoặc chỉ trong phạm vi bảng. Cách kích hoạt (mặc định/Trợ năng/nhà phát triển/Shizuku) dùng chung trong Hiệu ứng.",
                 12,
                 GlassUi.TEXT_MUTED
             ).apply { setPadding(0, dp(4), 0, dp(2)) })

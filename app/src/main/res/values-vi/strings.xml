@@ -357,7 +357,7 @@
     <string name="float_ball_gif_hint">Chọn một GIF. Phát GIF TẮT mặc định.</string>
     <string name="float_ball_play_gif">Phát hiệu ứng GIF</string>
     <string name="float_ball_play_gif_description">TẮT chỉ dùng frame đầu và không chạy bộ hẹn giờ animation.</string>
-    <string name="float_ball_gif_pause_idle">Tạm dừng GIF khi không chạm</string>
+    <string name="float_ball_gif_pause_idle">Đóng băng GIF khi không hoạt động</string>
     <string name="float_ball_gif_pause_idle_description">Dừng phát và trở về frame đầu sau khi không tương tác.</string>
     <string name="float_ball_gif_idle_seconds">Thời gian chờ GIF: %1$d giây</string>
     <string name="float_ball_slideshow">Trình phát nhiều ảnh</string>

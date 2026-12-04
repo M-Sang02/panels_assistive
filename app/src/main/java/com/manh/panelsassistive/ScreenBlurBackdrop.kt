@@ -32,7 +32,9 @@ class ScreenBlurBackdrop(private val context: Context) {
         val view = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             alpha = 0f
-            setBackgroundColor(Color.argb(40, 0, 0, 0))
+            // The panel dialog dims this layer itself; keep only a light scrim
+            // so the still is not darker than the default blur mode.
+            setBackgroundColor(Color.argb(20, 0, 0, 0))
             isClickable = false
             isFocusable = false
         }
