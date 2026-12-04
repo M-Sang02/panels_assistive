@@ -1,6 +1,7 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -45,7 +46,7 @@ class AdvancedShortcutsActivity : Activity() {
         addView(shortcutRow(
             "sliders-horizontal",
             "Mục cài đặt ẩn",
-            "SystemUI Tuner: thanh trạng thái, Không làm phiền, Plugins"
+            "Mở trực tiếp System UI Tuner: thanh trạng thái, Không làm phiền, Plugins"
         ) { openHiddenSettings() })
         addView(shortcutRow(
             "battery-charging",
@@ -68,8 +69,8 @@ class AdvancedShortcutsActivity : Activity() {
             "Quyền, dung lượng và thông báo của ứng dụng này"
         ) { openAppInfo() })
         addView(label(
-            "Mục cài đặt ẩn cần ứng dụng SystemUI Tuner; nếu máy chưa cài, " +
-                "ứng dụng sẽ mở cửa hàng ứng dụng để cài đặt.",
+            "Mục cài đặt ẩn mở thẳng màn hình System UI Tuner có sẵn trong hệ thống, " +
+                "không cần cài thêm ứng dụng. Một số máy đã gỡ bỏ trang này.",
             12,
             GlassUi.TEXT_MUTED
         ).apply { setPadding(dp(2), dp(10), dp(2), 0) })
@@ -108,25 +109,21 @@ class AdvancedShortcutsActivity : Activity() {
         ).apply { topMargin = dp(10) }
     }
 
+    /**
+     * Opens the hidden System UI Tuner that still ships inside SystemUI on
+     * Android 9+ (the same way the "System UI Tuner" shortcut apps do).
+     */
     private fun openHiddenSettings() {
-        val launch = try {
-            packageManager.getLaunchIntentForPackage(HIDDEN_SETTINGS_PACKAGE)
-        } catch (_: Exception) {
-            null
+        val intent = Intent()
+            .setComponent(ComponentName(HIDDEN_SETTINGS_PACKAGE, HIDDEN_SETTINGS_COMPONENT))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        launchExternal(intent) {
+            Toast.makeText(
+                this,
+                "Máy này không còn màn hình cài đặt ẩn",
+                Toast.LENGTH_SHORT
+            ).show()
         }
-        if (launch != null) {
-            launchExternal(launch) {
-                openLink(
-                    "market://details?id=$HIDDEN_SETTINGS_PACKAGE",
-                    "https://play.google.com/store/apps/details?id=$HIDDEN_SETTINGS_PACKAGE"
-                )
-            }
-            return
-        }
-        openLink(
-            "market://details?id=$HIDDEN_SETTINGS_PACKAGE",
-            "https://play.google.com/store/apps/details?id=$HIDDEN_SETTINGS_PACKAGE"
-        )
     }
 
     private fun openSystemSettings(action: String) {
@@ -157,22 +154,6 @@ class AdvancedShortcutsActivity : Activity() {
             return
         }
         launchExternal(intent) { toastFailure() }
-    }
-
-    private fun openLink(first: String, second: String) {
-        val primary = Intent(Intent.ACTION_VIEW, Uri.parse(first))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (primary.resolveActivity(packageManager) != null) {
-            launchExternal(primary) { toastFailure() }
-            return
-        }
-        val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(second))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (fallback.resolveActivity(packageManager) == null) {
-            toastFailure()
-            return
-        }
-        launchExternal(fallback) { toastFailure() }
     }
 
     private fun launchExternal(intent: Intent, onFailure: () -> Unit) {
@@ -219,6 +200,7 @@ class AdvancedShortcutsActivity : Activity() {
     private fun dp(value: Int): Int = GlassUi.dp(this, value)
 
     private companion object {
-        private const val HIDDEN_SETTINGS_PACKAGE = "com.zacharee1.systemuituner"
+        private const val HIDDEN_SETTINGS_PACKAGE = "com.android.systemui"
+        private const val HIDDEN_SETTINGS_COMPONENT = "com.android.systemui.DemoMode"
     }
 }
