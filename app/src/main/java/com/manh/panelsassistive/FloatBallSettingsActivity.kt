@@ -333,16 +333,8 @@ class FloatBallSettingsActivity : Activity() {
                 updateFloatBall()
             })
         })
-        controls.addView(GlassUi.switch(
-            this,
-            AppPrefs.freezeAnimationWhenIdle(this)
-        ) { enabled ->
-            AppPrefs.setFreezeAnimationWhenIdle(this, enabled)
-            updateFloatBall()
-        }.apply {
-            text = getString(R.string.freeze_animation_when_idle)
-            setTextColor(GlassUi.TEXT_PRIMARY)
-        })
+        // The freeze-when-idle switch lives in the Biểu tượng → GIF tab now;
+        // keeping a second copy here duplicated the same row.
         return controls
     }
 

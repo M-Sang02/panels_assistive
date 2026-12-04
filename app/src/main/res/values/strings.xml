@@ -19,8 +19,6 @@
     <string name="idle_opacity_value">%1$d%%</string>
     <string name="idle_delay">Wait before dimming</string>
     <string name="idle_delay_value">%1$d seconds</string>
-    <string name="freeze_animation_when_idle">Freeze GIF when inactive</string>
-    <string name="freeze_animation_when_idle_description">Pause an animated icon while the Float Ball is dimmed.</string>
     <string name="haptic_feedback">Vibrate on actions</string>
     <string name="haptic_feedback_description">Vibrate when using the Float Ball or its Accessibility actions. Off by default.</string>
     <string name="haptic_strength">Vibration strength</string>

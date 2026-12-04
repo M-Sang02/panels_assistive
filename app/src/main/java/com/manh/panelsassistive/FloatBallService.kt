@@ -75,7 +75,6 @@ class FloatBallService : Service() {
             .alpha(AppPrefs.floatBallOpacity(this) / 100f * AppPrefs.idleOpacity(this) / 100f)
             .setDuration(250)
             .start()
-        view.setAnimationFrozen(AppPrefs.freezeAnimationWhenIdle(this))
     }
     private var floatBall: FloatBallIconView? = null
     private var floatBallParams: WindowManager.LayoutParams? = null
@@ -458,9 +457,9 @@ class FloatBallService : Service() {
     }
 
     /**
-     * The ongoing card mirrors the Float Ball itself: the default ball artwork
-     * (white silhouette in the status bar, full artwork as the large icon) on
-     * the same deep glass colour as the settings pages.
+     * Plain system-style ongoing card: monochrome small icon, no colorized
+     * background and no oversized artwork, so it reads like the stock
+     * "running in background" notification instead of a custom blue banner.
      */
     private fun buildNotification(): Notification {
         val hidden = AppPrefs.hideFloatNotification(this)
@@ -480,12 +479,9 @@ class FloatBallService : Service() {
         }
         return builder
             .setSmallIcon(android.graphics.drawable.Icon.createWithBitmap(ballNotificationBitmap(96, true)))
-            .setLargeIcon(ballNotificationBitmap(192, false))
             .setContentTitle(getString(R.string.float_ball_notification_title))
             .setContentText(getString(R.string.float_ball_notification_text))
             .setOngoing(true)
-            .setColorized(true)
-            .setColor(0xFF0C1A2A.toInt())
             .setCategory(Notification.CATEGORY_SERVICE)
             .setShowWhen(false)
             .setContentIntent(

@@ -324,7 +324,6 @@ object AppPrefs {
     private const val KEY_DIM_WHEN_IDLE = "dim_when_idle"
     private const val KEY_IDLE_OPACITY = "idle_opacity"
     private const val KEY_IDLE_DELAY_SECONDS = "idle_delay_seconds"
-    private const val KEY_FREEZE_ANIMATION_WHEN_IDLE = "freeze_animation_when_idle"
     private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
     private const val KEY_HAPTIC_STRENGTH = "haptic_strength"
     private const val KEY_RECORDING_CONTROL_LABELS = "recording_control_labels"
@@ -2579,13 +2578,6 @@ object AppPrefs {
 
     fun setIdleDelaySeconds(context: Context, seconds: Int) {
         store(context).edit().putInt(KEY_IDLE_DELAY_SECONDS, seconds.coerceIn(1, 60)).apply()
-    }
-
-    fun freezeAnimationWhenIdle(context: Context) =
-        store(context).getBoolean(KEY_FREEZE_ANIMATION_WHEN_IDLE, false)
-
-    fun setFreezeAnimationWhenIdle(context: Context, enabled: Boolean) {
-        store(context).edit().putBoolean(KEY_FREEZE_ANIMATION_WHEN_IDLE, enabled).apply()
     }
 
     fun hapticsEnabled(context: Context) =

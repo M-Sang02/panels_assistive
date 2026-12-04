@@ -19,8 +19,6 @@
     <string name="idle_opacity_value">%1$d%%</string>
     <string name="idle_delay">Thời gian chờ trước khi làm mờ</string>
     <string name="idle_delay_value">%1$d giây</string>
-    <string name="freeze_animation_when_idle">Đóng băng GIF khi không hoạt động</string>
-    <string name="freeze_animation_when_idle_description">Tạm dừng biểu tượng động khi bóng nổi chuyển sang trạng thái mờ.</string>
     <string name="haptic_feedback">Rung khi thao tác</string>
     <string name="haptic_feedback_description">Rung khi nhấn bóng nổi hoặc dùng thao tác Trợ năng. Mặc định tắt.</string>
     <string name="haptic_strength">Cường độ rung</string>
