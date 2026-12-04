@@ -28,6 +28,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -4199,4 +4200,34 @@ object HideFromRecents {
             runCatching { task.setExcludeFromRecents(excluded) }
         }
     }
+}
+
+/**
+ * Cross-window blur probe. The API exists from Android 12, but support is
+ * OEM-declared (ro.surface_flinger.supports_background_blur) — several budget
+ * Tecno/HiOS and Galaxy A/F builds never enable it — and the system can switch
+ * blurs off at runtime (battery saver, animations disabled, developer
+ * override). Wrapped in runCatching because some ROMs throw from the hidden
+ * implementation instead of reporting false.
+ */
+object WindowBlur {
+    fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    fun enabled(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val manager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            ?: return false
+        return runCatching { manager.isCrossWindowBlurEnabled }.getOrDefault(false)
+    }
+
+    fun powerSaving(context: Context): Boolean =
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+
+    fun animationsOff(context: Context): Boolean = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    }.getOrDefault(false)
 }

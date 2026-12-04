@@ -614,8 +614,17 @@ class WidgetPanelSettingsActivity : Activity() {
                 isEnabled = supported
             })
             addView(controls)
-            if (!supported) {
-                addView(text("Thiết bị chưa hỗ trợ làm mờ thời gian thực.", 12, GlassUi.TEXT_MUTED))
+            when {
+                !supported -> addView(
+                    text("Android trên máy này cũ hơn 12 nên không có làm mờ thời gian thực.", 12, GlassUi.TEXT_MUTED)
+                )
+                page.blurEnabled && !WindowBlur.enabled(this@WidgetPanelSettingsActivity) -> addView(
+                    text(
+                        "Hệ thống đang tắt làm mờ cửa sổ (tiết kiệm pin, giảm chuyển động hoặc ROM không hỗ trợ). Bảng dùng kính đặc hơn và tự làm mờ lại khi được phép — xem mục Hiệu ứng.",
+                        12,
+                        GlassUi.ACCENT
+                    ).apply { setPadding(0, dp(4), 0, 0) }
+                )
             }
         }
 

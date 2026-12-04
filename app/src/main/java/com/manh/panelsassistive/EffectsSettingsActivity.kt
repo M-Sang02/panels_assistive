@@ -3,20 +3,28 @@ package com.manh.panelsassistive
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 
 class EffectsSettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = GlassUi.PAGE_COLOR
         window.navigationBarColor = GlassUi.PAGE_COLOR
+        render()
+    }
+
+    // Window blur can be toggled while the app is in the background (battery
+    // saver, animations, developer option), so the state is re-read on return.
+    override fun onResume() {
+        super.onResume()
         render()
     }
 
@@ -39,11 +47,12 @@ class EffectsSettingsActivity : Activity() {
     }
 
     private fun panelSurfaceCard(): LinearLayout = GlassUi.glassCard(this).apply {
-        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val supported = WindowBlur.supported()
+        val blurActive = WindowBlur.enabled(this@EffectsSettingsActivity)
         addView(cardHeader("layers", "Nền & làm mờ bảng"))
         addView(hint(
             if (supported) getString(R.string.popup_blur_description)
-            else "Thiết bị chưa hỗ trợ làm mờ thời gian thực."
+            else "Android trên máy này cũ hơn 12 nên không có làm mờ nền thời gian thực."
         ))
         val controls = LinearLayout(this@EffectsSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
@@ -115,15 +124,15 @@ class EffectsSettingsActivity : Activity() {
             AppPrefs.popupBlurEnabled(this@EffectsSettingsActivity) && supported
         ) { enabled ->
             AppPrefs.setPopupBlurEnabled(this@EffectsSettingsActivity, enabled)
-            controls.visibility = if (enabled) View.VISIBLE else View.GONE
-            intensity.isEnabled = enabled
             FloatBallService.refreshPopupAppearance(this@EffectsSettingsActivity)
+            render()
         }.apply {
             text = getString(R.string.popup_blur)
             setTextColor(GlassUi.TEXT_PRIMARY)
             setPadding(0, dp(6), 0, dp(6))
             isEnabled = supported
         })
+        if (supported && !blurActive) addView(blurStatusBlock())
         addView(controls)
         addView(GlassUi.divider(this@EffectsSettingsActivity))
         addView(hint("Màu nền, độ trong suốt, bo góc và viền trắng dùng chung cho bảng mở rộng và thanh độ sáng."))
@@ -133,6 +142,55 @@ class EffectsSettingsActivity : Activity() {
         ) {
             startActivity(Intent(this@EffectsSettingsActivity, BackgroundSettingsActivity::class.java))
         })
+    }
+
+    // Cross-window blur is switched off by the system in three common cases:
+    // battery saver, animations disabled (Accessibility / Developer options),
+    // or the ROM simply never enables the blur pipeline (Tecno/HiOS, Galaxy A/F).
+    // The preference is kept so the glass returns as soon as blur is allowed.
+    private fun blurStatusBlock(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val powerSaving = WindowBlur.powerSaving(this@EffectsSettingsActivity)
+        val animationsOff = WindowBlur.animationsOff(this@EffectsSettingsActivity)
+        val message = when {
+            powerSaving && animationsOff ->
+                "Tiết kiệm pin đang bật và hiệu ứng chuyển động đang tắt nên hệ thống tạm ngừng làm mờ."
+            powerSaving ->
+                "Tiết kiệm pin đang bật nên hệ thống tạm ngừng làm mờ."
+            animationsOff ->
+                "Hiệu ứng chuyển động đang tắt (Giảm chuyển động/Tùy chọn nhà phát triển) nên hệ thống tạm ngừng làm mờ."
+            else ->
+                "ROM này không bật làm mờ cửa sổ — hay gặp ở Tecno/HiOS và Galaxy dòng A/F — hoặc mục \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển đang tắt. Bảng dùng kính đặc hơn để vẫn dễ đọc, và tự làm mờ lại khi hệ thống cho phép."
+        }
+        addView(label(message, 12, GlassUi.ACCENT).apply { setPadding(0, dp(4), 0, dp(6)) })
+        addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
+        if (powerSaving) {
+            addView(GlassUi.actionButton(
+                this@EffectsSettingsActivity,
+                "Mở cài đặt tiết kiệm pin"
+            ) {
+                openSystemSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            })
+        }
+        addView(GlassUi.actionButton(
+            this@EffectsSettingsActivity,
+            if (animationsOff) "Mở Trợ năng" else "Mở Tùy chọn nhà phát triển"
+        ) {
+            openSystemSettings(
+                if (animationsOff) Settings.ACTION_ACCESSIBILITY_SETTINGS
+                else Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            )
+        })
+    }
+
+    private fun openSystemSettings(action: String) {
+        HideFromRecents.beginExternalResult()
+        try {
+            startActivity(Intent(action))
+        } catch (error: Exception) {
+            HideFromRecents.endExternalResult()
+            Toast.makeText(this, "Không mở được cài đặt này", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun hapticsCard(): LinearLayout = GlassUi.glassCard(this).apply {

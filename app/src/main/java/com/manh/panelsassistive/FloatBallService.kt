@@ -89,9 +89,6 @@ class FloatBallService : Service() {
     private var screenSearchActive = false
     private var widgetHostListening = false
     private var crossWindowBlurListener: Consumer<Boolean>? = null
-    /** Surfaces whose blur the device proved it cannot render this session. */
-    private var unsupportedBlurSwitchedOff = false
-    private var unsupportedWidgetBlurSwitchedOff = false
     private var brightnessPermissionPrompted = false
     private var longPressTriggered = false
     private var tapCount = 0
@@ -2731,9 +2728,8 @@ class FloatBallService : Service() {
     private fun applyPopupBlur(window: android.view.Window, surface: OverlaySurface = overlaySurface) {
         val widgetSurface = surface == OverlaySurface.WIDGETS
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            // Blur cannot render below Android 12: keep it switched off so the
-            // glass never waits on a pipeline that does not exist.
-            switchOffUnsupportedBlur(widgetSurface)
+            // Window blur does not exist before Android 12: leave the window's
+            // flags untouched and keep the denser glass below.
             return
         }
         // The widget surface follows the page on screen; old installs fall back
@@ -2748,12 +2744,13 @@ class FloatBallService : Service() {
                 AppPrefs.popupBlurRadius(this).coerceIn(0, 80)
             else -> 0
         }
+        // isCrossWindowBlurEnabled is false on ROMs without the OEM blur
+        // pipeline (several Tecno/HiOS and Galaxy A/F builds) and whenever the
+        // system switches blurs off at runtime (battery saver, animations
+        // disabled, developer override). The user's choice is preserved: the
+        // panel simply uses the denser glass until the system allows blur
+        // again, which the cross-window blur listener below picks up live.
         val blurAvailable = windowManager.isCrossWindowBlurEnabled
-        if (requestedRadius > 0 && !blurAvailable) {
-            // The ROM disabled window blur (or cannot composite it): turn the
-            // option off instead of fighting the system and other apps.
-            switchOffUnsupportedBlur(widgetSurface)
-        }
         val blurEnabled = requestedRadius > 0 && blurAvailable
         // Panel-scope blur still needs FLAG_BLUR_BEHIND; the flag alone opts the
         // window into the blur pipeline, the radii decide what actually blurs.
@@ -2788,39 +2785,12 @@ class FloatBallService : Service() {
     }
 
     /**
-     * Persistently switches blur off once the device proves it cannot render
-     * it: Android < 12, a ROM with window blur disabled, or no GPU headroom.
-     * Default-on blur otherwise leaves translucent panels behind that never
-     * blur, which is what clashes with the system compositor.
+     * Window blur is OEM-gated and can be switched off by the system at any
+     * time. The panel adapts by raising the window background alpha and the
+     * dim amount (AOSP's window-blur guidance) instead of overwriting the
+     * user's preferences, so blur returns automatically once the device or
+     * the system state allows it again.
      */
-    private fun switchOffUnsupportedBlur(widgetSurface: Boolean) {
-        if (widgetSurface) {
-            if (unsupportedWidgetBlurSwitchedOff) return
-            unsupportedWidgetBlurSwitchedOff = true
-        } else {
-            if (unsupportedBlurSwitchedOff) return
-            unsupportedBlurSwitchedOff = true
-        }
-        if (widgetSurface) {
-            if (AppPrefs.widgetPanelBlurEnabled(this)) {
-                AppPrefs.setWidgetPanelBlurEnabled(this, false)
-            }
-            val landscape = usesLandscapeLayout()
-            val pages = AppPrefs.panelPages(this, landscape)
-            if (pages.any { it.blurEnabled }) {
-                AppPrefs.savePanelPages(
-                    this,
-                    landscape,
-                    pages.map { it.copy(blurEnabled = false) }
-                )
-            }
-        } else if (AppPrefs.popupBlurEnabled(this)) {
-            AppPrefs.setPopupBlurEnabled(this, false)
-        }
-    }
-
-
-
     private fun removePopup(stopIfEmpty: Boolean = true) {
         popupTemporarilyHidden = false
         popupEditMode = false
