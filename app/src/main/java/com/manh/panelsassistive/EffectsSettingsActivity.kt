@@ -161,16 +161,17 @@ class EffectsSettingsActivity : Activity() {
                 "Tiết kiệm pin đang bật nên hệ thống tạm ngừng làm mờ."
             animationsOff ->
                 "Hiệu ứng chuyển động đang tắt (Giảm chuyển động/Tùy chọn nhà phát triển) nên hệ thống tạm ngừng làm mờ."
-            accessibilityOn ->
-                "ROM này không bật làm mờ cửa sổ (hay gặp ở Tecno/HiOS và Galaxy dòng A/F), nên Panels tự chụp nền và làm mờ bằng Trợ năng đang bật."
             else ->
-                "ROM này không bật làm mờ cửa sổ (hay gặp ở Tecno/HiOS và Galaxy dòng A/F). Bật Trợ năng cho Panels để bảng tự chụp nền và làm mờ; nếu không, bảng dùng kính đặc hơn."
+                "Hệ thống đang không bật làm mờ cửa sổ. Panels dùng đúng cơ chế làm mờ của Gboard (setBackgroundBlurRadius, Android 12+) nên chỉ cần mục \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển đang bật."
         }
         addView(label(message, 12, GlassUi.ACCENT).apply { setPadding(0, dp(4), 0, dp(6)) })
+        if (!powerSaving && !animationsOff) {
+            addView(hint("Trên One UI công tắc này có thể tự tắt; bật lại ngay trước khi mở bảng. Không cần Trợ năng cho cơ chế này."))
+        }
         addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
         if (accessibilityOn) {
             addView(hint(
-                "Ảnh nền tự cập nhật khoảng 3 lần/giây (giới hạn của API Trợ năng) và được chuyển mờ dần giữa các khung; chỉ làm mờ hệ thống mới đạt 60fps."
+                "Trong lúc chờ, Trợ năng cho Panels tự chụp nền (~3 khung/giây) để bảng vẫn có nền mờ; tắt Trợ năng thì bảng dùng kính đặc hơn."
             ))
         }
         if (powerSaving) {

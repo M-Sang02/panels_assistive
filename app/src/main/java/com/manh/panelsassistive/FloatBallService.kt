@@ -89,6 +89,8 @@ class FloatBallService : Service() {
     private var popupScroller: android.widget.HorizontalScrollView? = null
     private var popupViewport: ScrollView? = null
     private var backdropTicker: Runnable? = null
+    /** Original glass window background, kept to undo a screenshot backdrop. */
+    private var popupWindowBackground: Drawable? = null
     /** True between hiding the overlays and the scan taking its screenshot. */
     private var screenSearchActive = false
     private var widgetHostListening = false
@@ -2577,6 +2579,7 @@ class FloatBallService : Service() {
         // blur when Window.isTranslucent(), so a normal dialog theme silently
         // clamps the panel-scope blur radius to 0.
         val dialog = Dialog(this, R.style.GlassOverlayDialog)
+        popupWindowBackground = windowBackground
         val freeformContainer = FrameLayout(this)
         freeformContainer.addView(view, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2702,6 +2705,7 @@ class FloatBallService : Service() {
                     }
                     crossWindowBlurListener = null
                     popupDialog = null
+                    popupWindowBackground = null
                     popup = null
                     popupList = null
                     popupAddButton = null
@@ -2719,6 +2723,14 @@ class FloatBallService : Service() {
                 shown.decorView.setPadding(0, 0, 0, 0)
                 // Radius/layout only stick reliably once the window is attached.
                 applyPopupBlur(shown, surface)
+                // Some OEM compositors (One UI in particular) only start the
+                // blur pass after the surface has drawn one frame, so the
+                // radius is re-applied once the decor is laid out.
+                shown.decorView.post {
+                    if (dialog.isShowing && popupDialog === dialog) {
+                        applyPopupBlur(shown, surface)
+                    }
+                }
             }
             if (animateIn) {
                 val animation = freeformContainer.animate()
@@ -3077,6 +3089,17 @@ class FloatBallService : Service() {
         // again, which the cross-window blur listener below picks up live.
         val blurAvailable = windowManager.isCrossWindowBlurEnabled
         val blurEnabled = requestedRadius > 0 && blurAvailable
+        // A screenshot backdrop installed while blur was off has to step aside
+        // as soon as the system starts compositing blur again, otherwise the
+        // frozen image keeps covering the real blur.
+        if (blurEnabled && backdropTicker != null) {
+            backdropTicker?.let { handler.removeCallbacks(it) }
+            backdropTicker = null
+            popupWindowBackground?.let { glassBackground ->
+                window.setBackgroundDrawable(glassBackground)
+                window.decorView.setPadding(0, 0, 0, 0)
+            }
+        }
         // Panel-scope blur still needs FLAG_BLUR_BEHIND; the flag alone opts the
         // window into the blur pipeline, the radii decide what actually blurs.
         val scope = if (widgetSurface) {
@@ -3085,7 +3108,13 @@ class FloatBallService : Service() {
             AppPrefs.popupBlurScope(this)
         }
         val panelOnly = scope == AppPrefs.BLUR_SCOPE_PANEL
-        if (blurEnabled) {
+        // Panel scope is the exact mechanism Gboard Patches uses on Android
+        // 12+: a translucent window background plus setBackgroundBlurRadius.
+        // Gboard clears FLAG_BLUR_BEHIND and relies on the background radius
+        // alone, so do the same here; the flag is only needed for blur behind
+        // (screen scope) and some OEM compositors mishandle it next to a zero
+        // behind radius.
+        if (blurEnabled && !panelOnly) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
