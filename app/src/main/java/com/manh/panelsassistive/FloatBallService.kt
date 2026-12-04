@@ -96,6 +96,8 @@ class FloatBallService : Service() {
     private var widgetHostListening = false
     private var crossWindowBlurListener: Consumer<Boolean>? = null
     private var brightnessPermissionPrompted = false
+    /** The blur-mode hint is asked at most once per service session. */
+    private var blurModePrompted = false
     private var longPressTriggered = false
     private var tapCount = 0
     private var downRawX = 0f
@@ -2651,10 +2653,10 @@ class FloatBallService : Service() {
                         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             }
             applyPopupBlur(window, surface)
-            // No system blur on this device: capture the screen before the panel
-            // is on top so the glass can sit on a real blurred backdrop.
+            // "Dùng Trợ năng": capture the screen before the panel is on top
+            // so the glass can sit on a real blurred backdrop.
             val fallbackRadius = requestedPopupBlurRadius(surface)
-            if (fallbackRadius > 0 && !WindowBlur.enabled(this)) {
+            if (fallbackRadius > 0 && blurScreenshotFallbackNeeded()) {
                 startBlurredBackdrop(
                     dialog,
                     window,
@@ -2743,6 +2745,13 @@ class FloatBallService : Service() {
             popupDialog = dialog
             popup = view
             overlaySurface = surface
+            // Default mode keeps the denser glass when the system blur is off
+            // and asks once instead of swapping in screenshots on its own.
+            if (fallbackRadius > 0 && !WindowBlur.enabled(this) &&
+                AppPrefs.popupBlurMode(this) == AppPrefs.BLUR_MODE_AUTO
+            ) {
+                promptBlurModeFallback()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val listener = Consumer<Boolean> { applyPopupBlur(window, surface) }
                 windowManager.addCrossWindowBlurEnabledListener(listener)
@@ -2779,7 +2788,62 @@ class FloatBallService : Service() {
     }
 
     /**
-     * Picks how the panel blurs its background when the system pipeline is off:
+     * Screenshot backdrop is used only when the user explicitly picked
+     * "Dùng Trợ năng". The default mode never swaps backdrops on its own:
+     * it asks first ([promptBlurModeFallback]) and stays on the denser glass
+     * until the system blur is available again.
+     */
+    private fun blurScreenshotFallbackNeeded(): Boolean =
+        AppPrefs.popupBlurMode(this) == AppPrefs.BLUR_MODE_ACCESSIBILITY &&
+            AccessibilityActionService.isEnabled(this)
+
+    /**
+     * Default mode only uses the system's cross-window blur. When the system
+     * has blur switched off (battery saver, animations off, developer switch
+     * off) the panel keeps the denser glass and the user is asked once whether
+     * the Trợ năng screenshot mode should be tried instead. Declining turns
+     * the blur preference off rather than switching backdrops silently.
+     */
+    private fun promptBlurModeFallback() {
+        if (blurModePrompted) return
+        blurModePrompted = true
+        val accessibilityOn = AccessibilityActionService.isEnabled(this)
+        showOverlayDialog(AlertDialog.Builder(this)
+            .setTitle("Chưa có nền mờ")
+            .setMessage(
+                if (accessibilityOn) {
+                    "Hệ thống đang tắt làm mờ cửa sổ nên bảng chưa có nền mờ. Chuyển sang chế độ \"Dùng Trợ năng\" để bảng vẫn mờ (khoảng 3 khung/giây)?"
+                } else {
+                    "Hệ thống đang tắt làm mờ cửa sổ nên bảng chưa có nền mờ. Chế độ \"Dùng Trợ năng\" cần bật Trợ năng cho Panels — mở cài đặt Trợ năng ngay?"
+                }
+            )
+            .setPositiveButton(if (accessibilityOn) "Dùng Trợ năng" else "Mở Trợ năng") { _, _ ->
+                AppPrefs.setPopupBlurMode(this, AppPrefs.BLUR_MODE_ACCESSIBILITY)
+                if (accessibilityOn) {
+                    refreshPopupAppearance(this)
+                } else {
+                    removePopup()
+                    try {
+                        startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Unable to open accessibility settings", error)
+                    }
+                }
+            }
+            .setNegativeButton("Tắt làm mờ") { _, _ ->
+                AppPrefs.setPopupBlurEnabled(this, false)
+                Toast.makeText(
+                    this,
+                    "Đã tắt làm mờ. Bật lại trong Hiệu ứng khi cần.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            })
+    }
+
+    /**
      * Android 14+ refreshes a window screenshot a few times per second (the
      * accessibility API rate-limits captures, and blur hides the stepping);
      * Android 11-13 keeps the single pre-show capture.
@@ -3087,12 +3151,17 @@ class FloatBallService : Service() {
         // disabled, developer override). The user's choice is preserved: the
         // panel simply uses the denser glass until the system allows blur
         // again, which the cross-window blur listener below picks up live.
-        val blurAvailable = windowManager.isCrossWindowBlurEnabled
+        // "Dùng Trợ năng" makes the screenshots the backdrop, so the native
+        // radius stays at zero there: composited blur would sit under an
+        // opaque-in-the-middle glass and the captured frames would be lost.
+        val nativeBlur = AppPrefs.popupBlurMode(this) != AppPrefs.BLUR_MODE_ACCESSIBILITY
+        val blurAvailable = nativeBlur && windowManager.isCrossWindowBlurEnabled
         val blurEnabled = requestedRadius > 0 && blurAvailable
-        // A screenshot backdrop installed while blur was off has to step aside
-        // as soon as the system starts compositing blur again, otherwise the
-        // frozen image keeps covering the real blur.
-        if (blurEnabled && backdropTicker != null) {
+        // A screenshot backdrop is only wanted while the chosen activation
+        // mode asks for it. When the system starts compositing blur again (or
+        // the mode forbids screenshots) the frozen image must step aside,
+        // otherwise it keeps covering the real blur.
+        if (backdropTicker != null && !blurScreenshotFallbackNeeded()) {
             backdropTicker?.let { handler.removeCallbacks(it) }
             backdropTicker = null
             popupWindowBackground?.let { glassBackground ->

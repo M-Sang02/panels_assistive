@@ -60,6 +60,48 @@ class EffectsSettingsActivity : Activity() {
                 View.VISIBLE
             } else View.GONE
         }
+        // The activation mode decides who produces the blur: the system's
+        // cross-window pipeline or a Trợ năng screenshot backdrop.
+        val currentMode = AppPrefs.popupBlurMode(this@EffectsSettingsActivity)
+        val modeRow = LinearLayout(this@EffectsSettingsActivity).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val modeOptions = listOf(
+            AppPrefs.BLUR_MODE_AUTO to "Mặc định",
+            AppPrefs.BLUR_MODE_ACCESSIBILITY to "Dùng Trợ năng",
+            AppPrefs.BLUR_MODE_DEVELOPER to "Dùng nhà phát triển"
+        )
+        modeOptions.forEachIndexed { index, (key, text) ->
+            val selected = currentMode == key
+            modeRow.addView(
+                chip(text) {
+                    AppPrefs.setPopupBlurMode(this@EffectsSettingsActivity, key)
+                    FloatBallService.refreshPopupAppearance(this@EffectsSettingsActivity)
+                    render()
+                }.apply {
+                    setTextColor(if (selected) GlassUi.ACCENT else GlassUi.TEXT_MUTED)
+                    background = GlassUi.tabSurface(this@EffectsSettingsActivity, selected)
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(40)
+                ).apply { if (index != 0) topMargin = dp(6) }
+            )
+        }
+        controls.addView(label("Cách kích hoạt làm mờ", 13, GlassUi.TEXT_SECONDARY).apply {
+            setPadding(0, 0, 0, dp(4))
+        })
+        controls.addView(modeRow)
+        controls.addView(hint(
+            when (currentMode) {
+                AppPrefs.BLUR_MODE_ACCESSIBILITY ->
+                    "Luôn chụp nền qua Trợ năng (~3 khung/giây) nên vẫn mờ khi hệ thống tắt làm mờ; cần bật Trợ năng cho Panels."
+                AppPrefs.BLUR_MODE_DEVELOPER ->
+                    "Chỉ dùng làm mờ của hệ thống nên mượt nhất: bật \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển. Panels không chụp nền ở chế độ này."
+                else ->
+                    "Chỉ dùng làm mờ hệ thống. Khi hệ thống tắt làm mờ, bảng dùng kính đặc và Panels hỏi bạn có muốn thử Dùng Trợ năng không, không tự đổi."
+            }
+        ))
         val scopeRow = LinearLayout(this@EffectsSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -132,7 +174,9 @@ class EffectsSettingsActivity : Activity() {
             setPadding(0, dp(6), 0, dp(6))
             isEnabled = supported
         })
-        if (supported && !blurActive) addView(blurStatusBlock())
+        if (supported && !blurActive &&
+            AppPrefs.popupBlurMode(this@EffectsSettingsActivity) != AppPrefs.BLUR_MODE_ACCESSIBILITY
+        ) addView(blurStatusBlock())
         addView(controls)
         addView(GlassUi.divider(this@EffectsSettingsActivity))
         addView(hint("Màu nền, độ trong suốt, bo góc và viền trắng dùng chung cho bảng mở rộng và thanh độ sáng."))
@@ -171,7 +215,7 @@ class EffectsSettingsActivity : Activity() {
         addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
         if (accessibilityOn) {
             addView(hint(
-                "Trong lúc chờ, Trợ năng cho Panels tự chụp nền (~3 khung/giây) để bảng vẫn có nền mờ; tắt Trợ năng thì bảng dùng kính đặc hơn."
+                "Muốn bảng vẫn mờ khi hệ thống tắt làm mờ thì chọn chế độ Dùng Trợ năng ở trên; Panels sẽ tự chụp nền (~3 khung/giây)."
             ))
         }
         if (powerSaving) {

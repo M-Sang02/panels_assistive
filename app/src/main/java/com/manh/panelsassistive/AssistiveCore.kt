@@ -237,6 +237,7 @@ object AppPrefs {
     private const val KEY_POPUP_BLUR = "popup_blur"
     private const val KEY_POPUP_BLUR_RADIUS = "popup_blur_radius"
     private const val KEY_POPUP_BLUR_SCOPE = "popup_blur_scope"
+    private const val KEY_POPUP_BLUR_MODE = "popup_blur_mode"
     private const val KEY_WIDGET_PANEL_BLUR = "widget_panel_blur"
     private const val KEY_WIDGET_PANEL_BLUR_RADIUS = "widget_panel_blur_radius"
     private const val KEY_WIDGET_PANEL_BLUR_SCOPE = "widget_panel_blur_scope"
@@ -389,6 +390,19 @@ object AppPrefs {
 
     const val BLUR_SCOPE_SCREEN = "screen"
     const val BLUR_SCOPE_PANEL = "panel"
+
+    /**
+     * How the blurred backdrop behind a panel is produced:
+     *  - [BLUR_MODE_AUTO]: the system cross-window blur only; when the system
+     *    has blur off the panel asks once whether to try the Trợ năng backdrop
+     *    instead of switching on its own;
+     *  - [BLUR_MODE_ACCESSIBILITY]: always the Trợ năng screenshot backdrop;
+     *  - [BLUR_MODE_DEVELOPER]: only the system blur, gated on the
+     *    "Cho phép làm mờ cửa sổ" developer switch, never screenshots.
+     */
+    const val BLUR_MODE_AUTO = "auto"
+    const val BLUR_MODE_ACCESSIBILITY = "accessibility"
+    const val BLUR_MODE_DEVELOPER = "developer"
 
     val panelPalette = intArrayOf(
         0xFF152438.toInt(), 0xFF182A3A.toInt(), 0xFF1E3042.toInt(),
@@ -1421,6 +1435,18 @@ object AppPrefs {
     fun setPopupBlurScope(context: Context, scope: String) {
         require(scope == BLUR_SCOPE_SCREEN || scope == BLUR_SCOPE_PANEL)
         store(context).edit().putString(KEY_POPUP_BLUR_SCOPE, scope).apply()
+    }
+
+    fun popupBlurMode(context: Context) =
+        store(context).getString(KEY_POPUP_BLUR_MODE, BLUR_MODE_AUTO) ?: BLUR_MODE_AUTO
+
+    fun setPopupBlurMode(context: Context, mode: String) {
+        require(
+            mode == BLUR_MODE_AUTO ||
+                mode == BLUR_MODE_ACCESSIBILITY ||
+                mode == BLUR_MODE_DEVELOPER
+        )
+        store(context).edit().putString(KEY_POPUP_BLUR_MODE, mode).apply()
     }
 
     /** Widget popup has its own blur so it can be tuned independently of the shared panels. */
