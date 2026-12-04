@@ -3969,6 +3969,50 @@ class AccessibilityActionService : AccessibilityService() {
             }
             return false
         }
+
+        /**
+         * Grabs one frame so a panel can paint its own blurred backdrop on ROMs
+         * that never composite window blur (Tecno/HiOS, Galaxy A/F). Returns
+         * null when the service is off, the API is too old, or the screen is
+         * protected; callers then keep the denser glass.
+         */
+        fun captureScreen(callback: (android.graphics.Bitmap?) -> Unit) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                callback(null)
+                return
+            }
+            val service = activeService
+            if (service == null) {
+                callback(null)
+                return
+            }
+            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun finish(frame: android.graphics.Bitmap?) {
+                if (delivered.compareAndSet(false, true)) callback(frame)
+            }
+            runCatching {
+                service.takeScreenshot(
+                    android.view.Display.DEFAULT_DISPLAY,
+                    service.mainExecutor,
+                    object : android.accessibilityservice.AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(
+                            result: android.accessibilityservice.AccessibilityService.ScreenshotResult
+                        ) {
+                            val frame = runCatching {
+                                android.graphics.Bitmap.wrapHardwareBuffer(
+                                    result.hardwareBuffer,
+                                    result.colorSpace
+                                )?.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+                            }.getOrNull()
+                            runCatching { result.hardwareBuffer.close() }
+                            finish(frame)
+                        }
+
+                        override fun onFailure(errorCode: Int) = finish(null)
+                    }
+                )
+            }.onFailure { finish(null) }
+        }
     }
 
 }

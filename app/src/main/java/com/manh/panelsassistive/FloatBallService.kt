@@ -23,11 +23,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Movie
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.ImageDecoder
 import android.hardware.camera2.CameraAccessException
@@ -1100,7 +1103,8 @@ class FloatBallService : Service() {
             dp(PanelViewportMetrics.panelWidthDp(page)),
             dp(PanelViewportMetrics.panelHeightDp(page)),
             windowBackground = popupBackground,
-            surface = OverlaySurface.WIDGETS
+            surface = OverlaySurface.WIDGETS,
+            cornerDp = page.cornerDp
         )
         // Widget views are inflated only after the panel window is up, during the
         // open fade, so RemoteViews loading does not stall the first frame.
@@ -1532,7 +1536,8 @@ class FloatBallService : Service() {
             dp(widthDp),
             expandedHeightPx,
             windowBackground = sharedPanelBackground(),
-            surface = OverlaySurface.EXPANSION
+            surface = OverlaySurface.EXPANSION,
+            cornerDp = AppPrefs.sharedPanelCorner(this)
         )
     }
 
@@ -1663,7 +1668,8 @@ class FloatBallService : Service() {
             dp(104),
             dp(356),
             windowBackground = sharedPanelBackground(),
-            surface = OverlaySurface.BRIGHTNESS
+            surface = OverlaySurface.BRIGHTNESS,
+            cornerDp = AppPrefs.sharedPanelCorner(this)
         )
     }
 
@@ -2561,7 +2567,8 @@ class FloatBallService : Service() {
         height: Int,
         dragHandle: View? = null,
         windowBackground: Drawable? = null,
-        surface: OverlaySurface = OverlaySurface.NONE
+        surface: OverlaySurface = OverlaySurface.NONE,
+        cornerDp: Int = 24
     ) {
         val panelWidth = minOf(width, (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(1)))
         val panelHeight = minOf(height, (resources.displayMetrics.heightPixels - dp(64)).coerceAtLeast(dp(1)))
@@ -2640,6 +2647,20 @@ class FloatBallService : Service() {
                         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             }
             applyPopupBlur(window, surface)
+            // No system blur on this device: capture the screen before the panel
+            // is on top so the glass can sit on a real blurred backdrop.
+            val fallbackRadius = requestedPopupBlurRadius(surface)
+            if (fallbackRadius > 0 && !WindowBlur.enabled(this)) {
+                installBlurredBackdrop(
+                    dialog,
+                    window,
+                    windowBackground,
+                    panelWidth,
+                    panelHeight,
+                    fallbackRadius,
+                    cornerDp
+                )
+            }
             var panelDownRawX = 0f
             var panelDownRawY = 0f
             var panelStartX = 0
@@ -2725,6 +2746,132 @@ class FloatBallService : Service() {
 
 
 
+    /**
+     * Radius the user asked for on this surface; 0 means blur is off. Widget
+     * pages keep their own setting, everything else follows "Hiệu ứng".
+     */
+    private fun requestedPopupBlurRadius(surface: OverlaySurface): Int {
+        val widgetSurface = surface == OverlaySurface.WIDGETS
+        val widgetPage = if (widgetSurface) selectedPanelPage() else null
+        val widgetBlurEnabled = widgetPage?.blurEnabled ?: AppPrefs.widgetPanelBlurEnabled(this)
+        val widgetBlurRadius = widgetPage?.blurRadius ?: AppPrefs.widgetPanelBlurRadius(this)
+        return when {
+            widgetSurface && widgetBlurEnabled -> widgetBlurRadius.coerceIn(0, 80)
+            !widgetSurface && AppPrefs.popupBlurEnabled(this) ->
+                AppPrefs.popupBlurRadius(this).coerceIn(0, 80)
+            else -> 0
+        }
+    }
+
+    /**
+     * ROMs that never composite window blur (several Tecno/HiOS builds and
+     * Galaxy A/F on One UI, where even "Allow window blurs" switches itself
+     * back off) get a real blurred backdrop instead: one accessibility
+     * screenshot of the area behind the panel, box-blurred and layered under
+     * the same glass. A miss (service off, protected screen) keeps the glass.
+     */
+    private fun installBlurredBackdrop(
+        dialog: Dialog,
+        window: android.view.Window,
+        background: Drawable?,
+        width: Int,
+        height: Int,
+        radius: Int,
+        cornerDp: Int
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (!AccessibilityActionService.isEnabled(this)) return
+        val metrics = resources.displayMetrics
+        val left = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
+        val top = ((metrics.heightPixels - height) / 2).coerceAtLeast(0)
+        AccessibilityActionService.captureScreen { shot ->
+            if (shot == null) return@captureScreen
+            val backdrop = runCatching {
+                val originX = left.coerceIn(0, (shot.width - 1).coerceAtLeast(0))
+                val originY = top.coerceIn(0, (shot.height - 1).coerceAtLeast(0))
+                val cropWidth = minOf(width, shot.width - originX).coerceAtLeast(1)
+                val cropHeight = minOf(height, shot.height - originY).coerceAtLeast(1)
+                val crop = Bitmap.createBitmap(shot, originX, originY, cropWidth, cropHeight)
+                BitmapDrawable(resources, blurredBackdrop(crop, radius, cornerDp))
+            }.getOrNull() ?: return@captureScreen
+            handler.post {
+                if (!dialog.isShowing || popupDialog !== dialog) return@post
+                val layers = if (background != null) arrayOf<Drawable>(backdrop, background)
+                else arrayOf<Drawable>(backdrop)
+                window.setBackgroundDrawable(LayerDrawable(layers))
+                // A new background re-applies its padding to the decor view.
+                window.decorView.setPadding(0, 0, 0, 0)
+            }
+        }
+    }
+
+    /** Downscale, two box-blur passes, then draw back with the panel's corner. */
+    private fun blurredBackdrop(source: Bitmap, radiusDp: Int, cornerDp: Int): Bitmap {
+        val smallWidth = (source.width / 6).coerceIn(8, 512)
+        val smallHeight = (source.height / 6).coerceIn(8, 512)
+        val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
+        val pixels = IntArray(smallWidth * smallHeight)
+        small.getPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+        // The image is downscaled 6x, so a small box radius already blurs like
+        // the system slider; scale it so the intensity setting still matters.
+        boxBlur(pixels, smallWidth, smallHeight, (radiusDp / 3).coerceIn(1, 24))
+        small.setPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
+        val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        val rect = RectF(0f, 0f, result.width.toFloat(), result.height.toFloat())
+        canvas.clipPath(Path().apply {
+            addRoundRect(rect, dp(cornerDp).toFloat(), dp(cornerDp).toFloat(), Path.Direction.CW)
+        })
+        canvas.drawBitmap(small, null, rect, Paint(Paint.FILTER_BITMAP_FLAG))
+        // Slight scrim so the glass tint keeps text readable on bright pages.
+        canvas.drawColor(Color.argb(46, 0, 0, 0))
+        return result
+    }
+
+    private fun boxBlur(pixels: IntArray, width: Int, height: Int, radius: Int) {
+        if (radius < 1 || width < 2 || height < 2) return
+        val horizontal = IntArray(pixels.size)
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                var a = 0
+                var r = 0
+                var g = 0
+                var b = 0
+                var count = 0
+                for (offset in -radius..radius) {
+                    val sample = pixels[row + (x + offset).coerceIn(0, width - 1)]
+                    a += sample ushr 24 and 0xFF
+                    r += sample shr 16 and 0xFF
+                    g += sample shr 8 and 0xFF
+                    b += sample and 0xFF
+                    count++
+                }
+                horizontal[row + x] = ((a / count) shl 24) or ((r / count) shl 16) or
+                    ((g / count) shl 8) or (b / count)
+            }
+        }
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                var a = 0
+                var r = 0
+                var g = 0
+                var b = 0
+                var count = 0
+                for (offset in -radius..radius) {
+                    val sample = horizontal[(y + offset).coerceIn(0, height - 1) * width + x]
+                    a += sample ushr 24 and 0xFF
+                    r += sample shr 16 and 0xFF
+                    g += sample shr 8 and 0xFF
+                    b += sample and 0xFF
+                    count++
+                }
+                pixels[y * width + x] = ((a / count) shl 24) or ((r / count) shl 16) or
+                    ((g / count) shl 8) or (b / count)
+            }
+        }
+    }
+
     private fun applyPopupBlur(window: android.view.Window, surface: OverlaySurface = overlaySurface) {
         val widgetSurface = surface == OverlaySurface.WIDGETS
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -2732,18 +2879,7 @@ class FloatBallService : Service() {
             // flags untouched and keep the denser glass below.
             return
         }
-        // The widget surface follows the page on screen; old installs fall back
-        // to the shared widget blur until the page is first saved.
-        val widgetPage = if (widgetSurface) selectedPanelPage() else null
-        val widgetBlurEnabled = widgetPage?.blurEnabled ?: AppPrefs.widgetPanelBlurEnabled(this)
-        val widgetBlurRadius = widgetPage?.blurRadius ?: AppPrefs.widgetPanelBlurRadius(this)
-        val requestedRadius = when {
-            widgetSurface && widgetBlurEnabled ->
-                widgetBlurRadius.coerceIn(0, 80)
-            !widgetSurface && AppPrefs.popupBlurEnabled(this) ->
-                AppPrefs.popupBlurRadius(this).coerceIn(0, 80)
-            else -> 0
-        }
+        val requestedRadius = requestedPopupBlurRadius(surface)
         // isCrossWindowBlurEnabled is false on ROMs without the OEM blur
         // pipeline (several Tecno/HiOS and Galaxy A/F builds) and whenever the
         // system switches blurs off at runtime (battery saver, animations
@@ -2755,7 +2891,7 @@ class FloatBallService : Service() {
         // Panel-scope blur still needs FLAG_BLUR_BEHIND; the flag alone opts the
         // window into the blur pipeline, the radii decide what actually blurs.
         val scope = if (widgetSurface) {
-            widgetPage?.blurScope ?: AppPrefs.widgetPanelBlurScope(this)
+            selectedPanelPage()?.blurScope ?: AppPrefs.widgetPanelBlurScope(this)
         } else {
             AppPrefs.popupBlurScope(this)
         }
@@ -2776,11 +2912,11 @@ class FloatBallService : Service() {
         window.attributes = attributes
         // Cross-window blur is composited below the window surface, so the
         // window background (our glass) has to stay translucent for the blur to
-        // be visible; AOSP's window-blur guide lowers this alpha when blur is on
-        // and restores it when blur is off. DecorView.getBackground() returns
-        // the original drawable, not the internal blur layer.
+        // be visible in both scopes; AOSP's window-blur guide lowers this alpha
+        // when blur is on and restores it when blur is off. DecorView
+        // getBackground() returns the original drawable, not the blur layer.
         window.decorView.background?.let { glass ->
-            glass.alpha = if (blurEnabled && panelOnly) 168 else 255
+            glass.alpha = if (blurEnabled) 168 else 255
         }
     }
 

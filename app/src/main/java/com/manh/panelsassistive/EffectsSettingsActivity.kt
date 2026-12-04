@@ -147,11 +147,13 @@ class EffectsSettingsActivity : Activity() {
     // Cross-window blur is switched off by the system in three common cases:
     // battery saver, animations disabled (Accessibility / Developer options),
     // or the ROM simply never enables the blur pipeline (Tecno/HiOS, Galaxy A/F).
-    // The preference is kept so the glass returns as soon as blur is allowed.
+    // The preference is kept so the glass returns as soon as blur is allowed;
+    // meanwhile the panel paints its own blurred screenshot when Trợ năng is on.
     private fun blurStatusBlock(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         val powerSaving = WindowBlur.powerSaving(this@EffectsSettingsActivity)
         val animationsOff = WindowBlur.animationsOff(this@EffectsSettingsActivity)
+        val accessibilityOn = AccessibilityActionService.isEnabled(this@EffectsSettingsActivity)
         val message = when {
             powerSaving && animationsOff ->
                 "Tiết kiệm pin đang bật và hiệu ứng chuyển động đang tắt nên hệ thống tạm ngừng làm mờ."
@@ -159,8 +161,10 @@ class EffectsSettingsActivity : Activity() {
                 "Tiết kiệm pin đang bật nên hệ thống tạm ngừng làm mờ."
             animationsOff ->
                 "Hiệu ứng chuyển động đang tắt (Giảm chuyển động/Tùy chọn nhà phát triển) nên hệ thống tạm ngừng làm mờ."
+            accessibilityOn ->
+                "ROM này không bật làm mờ cửa sổ (hay gặp ở Tecno/HiOS và Galaxy dòng A/F), nên Panels tự chụp nền và làm mờ bằng Trợ năng đang bật."
             else ->
-                "ROM này không bật làm mờ cửa sổ — hay gặp ở Tecno/HiOS và Galaxy dòng A/F — hoặc mục \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển đang tắt. Bảng dùng kính đặc hơn để vẫn dễ đọc, và tự làm mờ lại khi hệ thống cho phép."
+                "ROM này không bật làm mờ cửa sổ (hay gặp ở Tecno/HiOS và Galaxy dòng A/F). Bật Trợ năng cho Panels để bảng tự chụp nền và làm mờ; nếu không, bảng dùng kính đặc hơn."
         }
         addView(label(message, 12, GlassUi.ACCENT).apply { setPadding(0, dp(4), 0, dp(6)) })
         addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
@@ -172,15 +176,24 @@ class EffectsSettingsActivity : Activity() {
                 openSystemSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS)
             })
         }
-        addView(GlassUi.actionButton(
-            this@EffectsSettingsActivity,
-            if (animationsOff) "Mở Trợ năng" else "Mở Tùy chọn nhà phát triển"
-        ) {
-            openSystemSettings(
-                if (animationsOff) Settings.ACTION_ACCESSIBILITY_SETTINGS
-                else Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
-            )
-        })
+        if (!accessibilityOn) {
+            addView(GlassUi.actionButton(
+                this@EffectsSettingsActivity,
+                "Bật Trợ năng cho Panels"
+            ) {
+                openSystemSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            })
+        } else {
+            addView(GlassUi.actionButton(
+                this@EffectsSettingsActivity,
+                if (animationsOff) "Mở Trợ năng" else "Mở Tùy chọn nhà phát triển"
+            ) {
+                openSystemSettings(
+                    if (animationsOff) Settings.ACTION_ACCESSIBILITY_SETTINGS
+                    else Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+                )
+            })
+        }
     }
 
     private fun openSystemSettings(action: String) {

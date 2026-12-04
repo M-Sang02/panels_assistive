@@ -620,7 +620,7 @@ class WidgetPanelSettingsActivity : Activity() {
                 )
                 page.blurEnabled && !WindowBlur.enabled(this@WidgetPanelSettingsActivity) -> addView(
                     text(
-                        "Hệ thống đang tắt làm mờ cửa sổ (tiết kiệm pin, giảm chuyển động hoặc ROM không hỗ trợ). Bảng dùng kính đặc hơn và tự làm mờ lại khi được phép — xem mục Hiệu ứng.",
+                        "Hệ thống đang tắt làm mờ cửa sổ (tiết kiệm pin, giảm chuyển động hoặc ROM không hỗ trợ). Panels sẽ tự chụp nền và làm mờ khi Trợ năng đang bật — xem mục Hiệu ứng.",
                         12,
                         GlassUi.ACCENT
                     ).apply { setPadding(0, dp(4), 0, 0) }
