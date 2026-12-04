@@ -1,12 +1,18 @@
 package com.manh.panelsassistive
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.Window
+import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -14,6 +20,9 @@ import android.widget.TextView
 import android.widget.Toast
 
 class EffectsSettingsActivity : Activity() {
+    /** The blur-activation chooser stays collapsed until its chevron is tapped. */
+    private var blurModeExpanded = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = GlassUi.PAGE_COLOR
@@ -61,10 +70,40 @@ class EffectsSettingsActivity : Activity() {
             } else View.GONE
         }
         // The activation mode decides who produces the blur: the system's
-        // cross-window pipeline or a Trợ năng screenshot backdrop.
+        // cross-window pipeline or a Trợ năng screenshot backdrop. It stays
+        // collapsed to one row until the chevron is tapped.
         val currentMode = AppPrefs.popupBlurMode(this@EffectsSettingsActivity)
+        val modeHeader = LinearLayout(this@EffectsSettingsActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(0, dp(4), 0, dp(4))
+            addView(
+                label("Cách kích hoạt làm mờ", 13, GlassUi.TEXT_SECONDARY),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            addView(label(blurModeLabel(currentMode), 13, GlassUi.ACCENT, true).apply {
+                setPadding(0, 0, dp(6), 0)
+            })
+            addView(
+                LucideGlyphView(
+                    this@EffectsSettingsActivity,
+                    if (blurModeExpanded) "chevron-up" else "chevron-down",
+                    GlassUi.TEXT_SECONDARY
+                ),
+                LinearLayout.LayoutParams(dp(18), dp(18))
+            )
+            setOnClickListener {
+                blurModeExpanded = !blurModeExpanded
+                render()
+            }
+        }
+        controls.addView(modeHeader)
         val modeRow = LinearLayout(this@EffectsSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
+            visibility = if (blurModeExpanded) View.VISIBLE else View.GONE
+            setPadding(0, dp(6), 0, 0)
         }
         val modeOptions = listOf(
             AppPrefs.BLUR_MODE_AUTO to "Mặc định",
@@ -76,8 +115,19 @@ class EffectsSettingsActivity : Activity() {
             modeRow.addView(
                 chip(text) {
                     AppPrefs.setPopupBlurMode(this@EffectsSettingsActivity, key)
+                    blurModeExpanded = false
                     FloatBallService.refreshPopupAppearance(this@EffectsSettingsActivity)
                     render()
+                    // Selecting a mode whose prerequisite is off opens a small
+                    // glass window with the settings link and how-to steps.
+                    val missing = when (key) {
+                        AppPrefs.BLUR_MODE_ACCESSIBILITY ->
+                            !AccessibilityActionService.isEnabled(this@EffectsSettingsActivity)
+                        AppPrefs.BLUR_MODE_DEVELOPER ->
+                            !WindowBlur.enabled(this@EffectsSettingsActivity)
+                        else -> false
+                    }
+                    if (missing) showBlurModeHelp(key)
                 }.apply {
                     setTextColor(if (selected) GlassUi.ACCENT else GlassUi.TEXT_MUTED)
                     background = GlassUi.tabSurface(this@EffectsSettingsActivity, selected)
@@ -88,20 +138,17 @@ class EffectsSettingsActivity : Activity() {
                 ).apply { if (index != 0) topMargin = dp(6) }
             )
         }
-        controls.addView(label("Cách kích hoạt làm mờ", 13, GlassUi.TEXT_SECONDARY).apply {
-            setPadding(0, 0, 0, dp(4))
-        })
-        controls.addView(modeRow)
-        controls.addView(hint(
+        modeRow.addView(hint(
             when (currentMode) {
                 AppPrefs.BLUR_MODE_ACCESSIBILITY ->
-                    "Luôn chụp nền qua Trợ năng (~3 khung/giây) nên vẫn mờ khi hệ thống tắt làm mờ; cần bật Trợ năng cho Panels."
+                    "Chụp nền một lần khi mở bảng rồi giữ nguyên nên nền mờ ổn định, không nhấp nháy; cần bật Trợ năng cho Panels."
                 AppPrefs.BLUR_MODE_DEVELOPER ->
                     "Chỉ dùng làm mờ của hệ thống nên mượt nhất: bật \"Cho phép làm mờ cửa sổ\" trong Tùy chọn nhà phát triển. Panels không chụp nền ở chế độ này."
                 else ->
                     "Chỉ dùng làm mờ hệ thống. Khi hệ thống tắt làm mờ, bảng dùng kính đặc và Panels hỏi bạn có muốn thử Dùng Trợ năng không, không tự đổi."
             }
         ))
+        controls.addView(modeRow)
         val scopeRow = LinearLayout(this@EffectsSettingsActivity).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -215,7 +262,7 @@ class EffectsSettingsActivity : Activity() {
         addView(hint("Thiết lập của bạn vẫn được giữ, không bị tắt."))
         if (accessibilityOn) {
             addView(hint(
-                "Muốn bảng vẫn mờ khi hệ thống tắt làm mờ thì chọn chế độ Dùng Trợ năng ở trên; Panels sẽ tự chụp nền (~3 khung/giây)."
+                "Muốn bảng vẫn mờ khi hệ thống tắt làm mờ thì chọn chế độ Dùng Trợ năng ở trên; Panels chụp nền một lần nên nền mờ đứng yên, không nhấp nháy."
             ))
         }
         if (powerSaving) {
@@ -366,6 +413,105 @@ class EffectsSettingsActivity : Activity() {
                 }
             }
         })
+    }
+
+    private fun blurModeLabel(mode: String): String = when (mode) {
+        AppPrefs.BLUR_MODE_ACCESSIBILITY -> "Trợ năng"
+        AppPrefs.BLUR_MODE_DEVELOPER -> "Nhà phát triển"
+        else -> "Mặc định"
+    }
+
+    /**
+     * Small glass window shown when a picked blur mode still lacks its
+     * prerequisite: a link to the exact system screen, the steps to enable it
+     * underneath, and an ✕ in the header to close.
+     */
+    private fun showBlurModeHelp(mode: String) {
+        val accessibilityMode = mode == AppPrefs.BLUR_MODE_ACCESSIBILITY
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            attributes = attributes.apply { dimAmount = 0.55f }
+            setGravity(Gravity.CENTER)
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GlassUi.glassSurface(this@EffectsSettingsActivity, 22)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(
+                label(
+                    if (accessibilityMode) "Bật Trợ năng cho Panels" else "Bật làm mờ nhà phát triển",
+                    17,
+                    GlassUi.TEXT_PRIMARY,
+                    true
+                ),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+            val close = FrameLayout(this@EffectsSettingsActivity).apply {
+                background = GlassUi.glassSurface(this@EffectsSettingsActivity, 16)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Đóng"
+                addView(
+                    LucideGlyphView(this@EffectsSettingsActivity, "x", GlassUi.TEXT_SECONDARY),
+                    FrameLayout.LayoutParams(dp(13), dp(13), Gravity.CENTER)
+                )
+                setOnClickListener { dialog.dismiss() }
+            }
+            addView(close, LinearLayout.LayoutParams(dp(30), dp(30)))
+        }
+        card.addView(header)
+        card.addView(label(
+            if (accessibilityMode) {
+                "Chế độ Dùng Trợ năng cần quyền Trợ năng để Panels tự chụp nền và làm mờ."
+            } else {
+                "Chế độ Dùng nhà phát triển chỉ dùng làm mờ của hệ thống, cần bật công tắc bên dưới."
+            },
+            12,
+            GlassUi.TEXT_SECONDARY
+        ).apply { setPadding(0, dp(8), 0, dp(2)) })
+        val steps = if (accessibilityMode) {
+            listOf(
+                "1. Mở Cài đặt → Trợ năng (Hỗ trợ tiếp cận).",
+                "2. Chọn Panels trong danh sách ứng dụng đã tải.",
+                "3. Bật công tắc và đồng ý cho phép."
+            )
+        } else {
+            listOf(
+                "1. Cài đặt → Giới thiệu điện thoại → nhấn Số bản dựng 7 lần nếu chưa có Tùy chọn nhà phát triển.",
+                "2. Mở Tùy chọn nhà phát triển → bật \"Cho phép làm mờ cửa sổ\".",
+                "3. Giữ hiệu ứng chuyển động bật và tạm tắt tiết kiệm pin khi dùng."
+            )
+        }
+        steps.forEach { line ->
+            card.addView(label(line, 12, GlassUi.TEXT_MUTED).apply {
+                setPadding(0, dp(3), 0, dp(3))
+            })
+        }
+        card.addView(GlassUi.actionButton(
+            this,
+            if (accessibilityMode) "Mở cài đặt Trợ năng" else "Mở Tùy chọn nhà phát triển"
+        ) {
+            dialog.dismiss()
+            openSystemSettings(
+                if (accessibilityMode) Settings.ACTION_ACCESSIBILITY_SETTINGS
+                else Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+            )
+        })
+        dialog.setContentView(card)
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.show()
+        val metrics = resources.displayMetrics
+        dialog.window?.setLayout(
+            minOf((metrics.widthPixels * 0.9f).toInt(), dp(430)),
+            WindowManager.LayoutParams.WRAP_CONTENT
+        )
     }
 
     private fun cardHeader(icon: String, title: String): LinearLayout =

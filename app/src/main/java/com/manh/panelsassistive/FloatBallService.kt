@@ -88,9 +88,10 @@ class FloatBallService : Service() {
     private var popupEditMode = false
     private var popupScroller: android.widget.HorizontalScrollView? = null
     private var popupViewport: ScrollView? = null
-    private var backdropTicker: Runnable? = null
-    /** Original glass window background, kept to undo a screenshot backdrop. */
-    private var popupWindowBackground: Drawable? = null
+    /** Full-screen still for the screen blur scope in the Trợ năng mode. */
+    private var screenBlurBackdrop: ScreenBlurBackdrop? = null
+    /** Panel dialog the backdrop belongs to, so a late dismissal cannot remove a newer one. */
+    private var screenBlurBackdropPanel: Dialog? = null
     /** True between hiding the overlays and the scan taking its screenshot. */
     private var screenSearchActive = false
     private var widgetHostListening = false
@@ -2009,6 +2010,9 @@ class FloatBallService : Service() {
         // closes, whether an item was added or not.
         if (popupDialog?.isShowing == true) {
             popupTemporarilyHidden = true
+            screenBlurBackdrop?.detach()
+            screenBlurBackdrop = null
+            screenBlurBackdropPanel = null
             popupDialog?.hide()
         }
         try {
@@ -2581,7 +2585,6 @@ class FloatBallService : Service() {
         // blur when Window.isTranslucent(), so a normal dialog theme silently
         // clamps the panel-scope blur radius to 0.
         val dialog = Dialog(this, R.style.GlassOverlayDialog)
-        popupWindowBackground = windowBackground
         val freeformContainer = FrameLayout(this)
         freeformContainer.addView(view, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2653,10 +2656,16 @@ class FloatBallService : Service() {
                         View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             }
             applyPopupBlur(window, surface)
-            // "Dùng Trợ năng": capture the screen before the panel is on top
-            // so the glass can sit on a real blurred backdrop.
+            // "Dùng Trợ năng" paints a real blurred backdrop. Panel scope keeps
+            // it inside the window background; screen scope needs a full-screen
+            // layer under the panel because there is no FLAG_BLUR_BEHIND pass.
             val fallbackRadius = requestedPopupBlurRadius(surface)
-            if (fallbackRadius > 0 && blurScreenshotFallbackNeeded()) {
+            val screenshotBackdrop = fallbackRadius > 0 && blurScreenshotFallbackNeeded()
+            if (screenshotBackdrop &&
+                blurScopeOf(surface) == AppPrefs.BLUR_SCOPE_SCREEN
+            ) {
+                prepareScreenBlurBackdrop(surface, dialog)
+            } else if (screenshotBackdrop) {
                 startBlurredBackdrop(
                     dialog,
                     window,
@@ -2697,8 +2706,11 @@ class FloatBallService : Service() {
                 }
             }
             dialog.setOnDismissListener {
-                backdropTicker?.let { handler.removeCallbacks(it) }
-                backdropTicker = null
+                if (screenBlurBackdropPanel === dialog) {
+                    screenBlurBackdrop?.detach()
+                    screenBlurBackdrop = null
+                    screenBlurBackdropPanel = null
+                }
                 if (popupDialog === dialog) {
                     crossWindowBlurListener?.let { listener ->
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2707,7 +2719,6 @@ class FloatBallService : Service() {
                     }
                     crossWindowBlurListener = null
                     popupDialog = null
-                    popupWindowBackground = null
                     popup = null
                     popupList = null
                     popupAddButton = null
@@ -2760,9 +2771,13 @@ class FloatBallService : Service() {
             bringFloatBallToFront()
         } catch (error: WindowManager.BadTokenException) {
             Log.e(TAG, "Unable to display assistive panel", error)
+            screenBlurBackdrop?.detach()
+            screenBlurBackdrop = null
             Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
         } catch (error: SecurityException) {
             Log.e(TAG, "Overlay permission was revoked before the panel appeared", error)
+            screenBlurBackdrop?.detach()
+            screenBlurBackdrop = null
             AppPrefs.setFloatBallEnabled(this, false)
             stopSelf()
         }
@@ -2812,7 +2827,7 @@ class FloatBallService : Service() {
             .setTitle("Chưa có nền mờ")
             .setMessage(
                 if (accessibilityOn) {
-                    "Hệ thống đang tắt làm mờ cửa sổ nên bảng chưa có nền mờ. Chuyển sang chế độ \"Dùng Trợ năng\" để bảng vẫn mờ (khoảng 3 khung/giây)?"
+                    "Hệ thống đang tắt làm mờ cửa sổ nên bảng chưa có nền mờ. Chuyển sang chế độ \"Dùng Trợ năng\" để bảng vẫn mờ bằng ảnh chụp nền tĩnh?"
                 } else {
                     "Hệ thống đang tắt làm mờ cửa sổ nên bảng chưa có nền mờ. Chế độ \"Dùng Trợ năng\" cần bật Trợ năng cho Panels — mở cài đặt Trợ năng ngay?"
                 }
@@ -2844,9 +2859,12 @@ class FloatBallService : Service() {
     }
 
     /**
-     * Android 14+ refreshes a window screenshot a few times per second (the
-     * accessibility API rate-limits captures, and blur hides the stepping);
-     * Android 11-13 keeps the single pre-show capture.
+     * Captures the screen once, before the panel is on top, and paints the
+     * blurred crop under the glass. The accessibility API admits one capture
+     * per 333 ms, and refreshing on that cadence made the backdrop visibly
+     * flicker (blur/clear/blur again) instead of looking calm like XGesture's
+     * Haze blur. A single stable snapshot avoids the blinking entirely; it is
+     * refreshed the next time the panel opens.
      */
     private fun startBlurredBackdrop(
         dialog: Dialog,
@@ -2857,183 +2875,70 @@ class FloatBallService : Service() {
         radius: Int,
         cornerDp: Int
     ) {
-        if (Build.VERSION.SDK_INT >= 34 && AccessibilityActionService.isEnabled(this)) {
-            startLiveBackdrop(dialog, window, background, radius, cornerDp)
-            return
-        }
         installBlurredBackdrop(dialog, window, background, width, height, radius, cornerDp)
     }
 
+    /** Blur scope for a surface: widget pages keep their own, panels share one. */
+    private fun blurScopeOf(surface: OverlaySurface): String =
+        if (surface == OverlaySurface.WIDGETS) {
+            selectedPanelPage()?.blurScope ?: AppPrefs.widgetPanelBlurScope(this)
+        } else {
+            AppPrefs.popupBlurScope(this)
+        }
+
     /**
-     * Live backdrop: takeScreenshotOfWindow grabs only the app window below
-     * the panel, so the panel never captures itself and the blur follows video,
-     * scrolling and animations.
-     *
-     * The accessibility service accepts one capture per window every 333 ms
-     * (ACCESSIBILITY_TAKE_SCREENSHOT_REQUEST_INTERVAL_TIMES_MS), so the frame
-     * rate is capped near 3 fps — MediaProjection could go faster but would
-     * capture the panel itself and feed the blur back into its own backdrop.
-     * Two image layers are kept: each new frame is dissolved over the previous
-     * one for the whole cycle instead of snapping, and the next capture is
-     * scheduled from the start of the previous one so latency does not stack.
+     * Screen scope in the Trợ năng mode: one blurred still of the whole display
+     * under the panel, so the blur reaches past the panel rectangle like the
+     * system FLAG_BLUR_BEHIND pass does in the other modes. The capture starts
+     * before the panel is shown, so the panel never ends up in its own
+     * backdrop, and the image is frozen afterwards (no flicker).
      */
-    private fun startLiveBackdrop(
-        dialog: Dialog,
-        window: android.view.Window,
-        background: Drawable?,
-        radius: Int,
-        cornerDp: Int
-    ) {
-        val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        val older = BitmapDrawable(resources, blank)
-        val newer = BitmapDrawable(resources, blank).apply { alpha = 0 }
-        val layers = if (background != null) arrayOf<Drawable>(older, newer, background)
-        else arrayOf<Drawable>(older, newer)
-        window.setBackgroundDrawable(LayerDrawable(layers))
-        window.decorView.setPadding(0, 0, 0, 0)
-        val location = IntArray(2)
-        val filter = Paint(Paint.FILTER_BITMAP_FLAG)
-        var fade: android.animation.ValueAnimator? = null
-        val tick = object : Runnable {
-            override fun run() {
-                val decor = window.decorView
-                if (!dialog.isShowing || popupDialog !== dialog) {
-                    backdropTicker = null
-                    return
-                }
-                decor.getLocationOnScreen(location)
-                val panelWidth = decor.width
-                val panelHeight = decor.height
-                if (panelWidth <= 0 || panelHeight <= 0) {
-                    handler.postDelayed(this, 400L)
-                    return
-                }
-                val startedAt = SystemClock.uptimeMillis()
-                AccessibilityActionService.captureWindowFrame(
-                    builder = { shot, bounds ->
-                        runCatching {
-                            drawLiveBackdrop(
-                                shot,
-                                bounds,
-                                location[0],
-                                location[1],
-                                panelWidth,
-                                panelHeight,
-                                radius,
-                                cornerDp,
-                                filter
-                            )
-                        }.getOrNull()
-                    }
-                ) { frame ->
-                    val showing = dialog.isShowing && popupDialog === dialog
-                    if (frame != null && showing) {
-                        // cancel() ends the previous fade right away and promotes
-                        // its frame to the base layer, so the base is never older
-                        // than the last complete capture.
-                        fade?.cancel()
-                        newer.setBitmap(frame)
-                        newer.alpha = 0
-                        val animation = android.animation.ValueAnimator.ofInt(0, 255)
-                        animation.duration = 320L
-                        animation.addUpdateListener {
-                            newer.alpha = it.animatedValue as Int
-                        }
-                        animation.addListener(object : android.animation.AnimatorListenerAdapter() {
-                            override fun onAnimationEnd(animator: android.animation.Animator) {
-                                older.setBitmap(frame)
-                                newer.alpha = 0
-                                if (fade === animator) fade = null
-                            }
-                        })
-                        fade = animation
-                        animation.start()
-                    }
-                    if (showing) {
-                        val elapsed = SystemClock.uptimeMillis() - startedAt
-                        handler.postDelayed(
-                            this,
-                            (345L - elapsed).coerceIn(24L, 345L)
-                        )
-                    } else {
-                        backdropTicker = null
-                    }
+    private fun prepareScreenBlurBackdrop(surface: OverlaySurface, owner: Dialog?) {
+        screenBlurBackdrop?.detach()
+        screenBlurBackdrop = null
+        screenBlurBackdropPanel = null
+        if (!blurScreenshotFallbackNeeded()) return
+        val radius = requestedPopupBlurRadius(surface)
+        if (radius <= 0) return
+        if (blurScopeOf(surface) != AppPrefs.BLUR_SCOPE_SCREEN) return
+        val backdrop = ScreenBlurBackdrop(this)
+        val attached = backdrop.attach()
+        if (!attached) return
+        screenBlurBackdrop = backdrop
+        screenBlurBackdropPanel = owner
+        AccessibilityActionService.captureScreen { shot ->
+            val blurred = shot?.let { frame ->
+                runCatching { blurredScreen(frame, radius) }.getOrNull()
+            }
+            if (blurred != null) {
+                handler.post {
+                    if (screenBlurBackdrop === backdrop) backdrop.setFrame(blurred)
                 }
             }
         }
-        backdropTicker = tick
-        handler.post(tick)
     }
 
-    /**
-     * Maps the panel rectangle into the captured window frame and returns a
-     * blurred, rounded snapshot the size of the panel. The frame may be
-     * window-sized on some ROMs and display-sized on others, so both are
-     * handled by comparing it with the reported window bounds.
-     */
-    private fun drawLiveBackdrop(
-        shot: Bitmap,
-        bounds: android.graphics.Rect,
-        panelLeft: Int,
-        panelTop: Int,
-        panelWidth: Int,
-        panelHeight: Int,
-        radiusDp: Int,
-        cornerDp: Int,
-        filter: Paint
-    ): Bitmap? {
-        if (shot.width < 2 || shot.height < 2) return null
-        val windowSized =
-            kotlin.math.abs(shot.width - bounds.width()) <= 2 &&
-                kotlin.math.abs(shot.height - bounds.height()) <= 2
-        val originX = if (windowSized) bounds.left else 0
-        val originY = if (windowSized) bounds.top else 0
-        val expectedWidth = if (windowSized) bounds.width().coerceAtLeast(1)
-        else resources.displayMetrics.widthPixels.coerceAtLeast(1)
-        val expectedHeight = if (windowSized) bounds.height().coerceAtLeast(1)
-        else resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        val scaleX = shot.width.toFloat() / expectedWidth
-        val scaleY = shot.height.toFloat() / expectedHeight
-        val left = ((panelLeft - originX) * scaleX).toInt()
-        val top = ((panelTop - originY) * scaleY).toInt()
-        val srcWidth = (panelWidth * scaleX).toInt().coerceAtLeast(1)
-        val srcHeight = (panelHeight * scaleY).toInt().coerceAtLeast(1)
-        if (left >= shot.width || top >= shot.height ||
-            left + srcWidth <= 0 || top + srcHeight <= 0
-        ) {
-            return null
-        }
-        val smallWidth = (panelWidth / 6).coerceIn(16, 512)
-        val smallHeight = (panelHeight / 6).coerceIn(16, 512)
-        val small = Bitmap.createBitmap(smallWidth, smallHeight, Bitmap.Config.ARGB_8888)
-        Canvas(small).drawBitmap(
-            shot,
-            android.graphics.Rect(left, top, left + srcWidth, top + srcHeight),
-            android.graphics.Rect(0, 0, smallWidth, smallHeight),
-            filter
-        )
+    /** Downscale the display once and box-blur it; the view upscales smoothly. */
+    private fun blurredScreen(source: Bitmap, radiusDp: Int): Bitmap {
+        val smallWidth = (source.width / 6).coerceIn(16, 512)
+        val smallHeight = (source.height / 6).coerceIn(16, 1024)
+        val small = Bitmap.createScaledBitmap(source, smallWidth, smallHeight, true)
         val pixels = IntArray(smallWidth * smallHeight)
         small.getPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
         boxBlur(pixels, smallWidth, smallHeight, (radiusDp / 3).coerceIn(1, 24))
         small.setPixels(pixels, 0, smallWidth, 0, 0, smallWidth, smallHeight)
-        val result = Bitmap.createBitmap(panelWidth, panelHeight, Bitmap.Config.ARGB_8888)
-        val out = Canvas(result)
-        val rect = RectF(0f, 0f, result.width.toFloat(), result.height.toFloat())
-        out.clipPath(Path().apply {
-            addRoundRect(rect, dp(cornerDp).toFloat(), dp(cornerDp).toFloat(), Path.Direction.CW)
-        })
-        out.drawBitmap(small, null, rect, filter)
-        // Slight scrim so the glass tint keeps text readable on bright pages.
-        out.drawColor(Color.argb(46, 0, 0, 0))
-        return result
+        return small
     }
 
+
     /**
-     * ROMs that never composite window blur (several Tecno/HiOS builds and
-     * Galaxy A/F on One UI, where even "Allow window blurs" switches itself
-     * back off) get a real blurred backdrop instead: one accessibility
-     * screenshot of the area behind the panel, box-blurred and layered under
-     * the same glass. A miss (service off, protected screen) keeps the glass.
+     * Paints one blurred crop of the area behind the panel: a single
+     * accessibility screenshot taken while the panel is not yet on screen,
+     * box-blurred and layered under the same glass. Repeating that capture a
+     * few times per second made the backdrop blink (the API admits one frame
+     * per 333 ms), so the backdrop is intentionally a stable snapshot; it
+     * refreshes on the next panel open. A miss (service off, protected screen)
+     * keeps the glass.
      */
     private fun installBlurredBackdrop(
         dialog: Dialog,
@@ -3063,9 +2968,15 @@ class FloatBallService : Service() {
                 if (!dialog.isShowing || popupDialog !== dialog) return@post
                 val layers = if (background != null) arrayOf<Drawable>(backdrop, background)
                 else arrayOf<Drawable>(backdrop)
-                window.setBackgroundDrawable(LayerDrawable(layers))
+                val backdropLayers = LayerDrawable(layers)
+                window.setBackgroundDrawable(backdropLayers)
                 // A new background re-applies its padding to the decor view.
                 window.decorView.setPadding(0, 0, 0, 0)
+                // One soft appearance; after that the snapshot stays put.
+                val fadeIn = android.animation.ValueAnimator.ofInt(0, 255)
+                fadeIn.duration = 180L
+                fadeIn.addUpdateListener { backdropLayers.alpha = it.animatedValue as Int }
+                fadeIn.start()
             }
         }
     }
@@ -3138,7 +3049,6 @@ class FloatBallService : Service() {
     }
 
     private fun applyPopupBlur(window: android.view.Window, surface: OverlaySurface = overlaySurface) {
-        val widgetSurface = surface == OverlaySurface.WIDGETS
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             // Window blur does not exist before Android 12: leave the window's
             // flags untouched and keep the denser glass below.
@@ -3157,26 +3067,9 @@ class FloatBallService : Service() {
         val nativeBlur = AppPrefs.popupBlurMode(this) != AppPrefs.BLUR_MODE_ACCESSIBILITY
         val blurAvailable = nativeBlur && windowManager.isCrossWindowBlurEnabled
         val blurEnabled = requestedRadius > 0 && blurAvailable
-        // A screenshot backdrop is only wanted while the chosen activation
-        // mode asks for it. When the system starts compositing blur again (or
-        // the mode forbids screenshots) the frozen image must step aside,
-        // otherwise it keeps covering the real blur.
-        if (backdropTicker != null && !blurScreenshotFallbackNeeded()) {
-            backdropTicker?.let { handler.removeCallbacks(it) }
-            backdropTicker = null
-            popupWindowBackground?.let { glassBackground ->
-                window.setBackgroundDrawable(glassBackground)
-                window.decorView.setPadding(0, 0, 0, 0)
-            }
-        }
         // Panel-scope blur still needs FLAG_BLUR_BEHIND; the flag alone opts the
         // window into the blur pipeline, the radii decide what actually blurs.
-        val scope = if (widgetSurface) {
-            selectedPanelPage()?.blurScope ?: AppPrefs.widgetPanelBlurScope(this)
-        } else {
-            AppPrefs.popupBlurScope(this)
-        }
-        val panelOnly = scope == AppPrefs.BLUR_SCOPE_PANEL
+        val panelOnly = blurScopeOf(surface) == AppPrefs.BLUR_SCOPE_PANEL
         // Panel scope is the exact mechanism Gboard Patches uses on Android
         // 12+: a translucent window background plus setBackgroundBlurRadius.
         // Gboard clears FLAG_BLUR_BEHIND and relies on the background radius
