@@ -68,7 +68,7 @@ class FreeformSettingsActivity : Activity() {
         root.addView(actionCard())
         root.addView(windowCard())
         root.addView(shizukuCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun launchCard(): LinearLayout = GlassUi.glassCard(this).apply {

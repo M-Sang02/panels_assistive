@@ -141,7 +141,7 @@ class BackgroundSettingsActivity : Activity() {
             ).apply { topMargin = dp(8) })
         })
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
         updateValues()
         renderPreview()
     }

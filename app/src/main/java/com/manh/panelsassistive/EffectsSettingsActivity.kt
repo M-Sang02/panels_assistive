@@ -53,7 +53,7 @@ class EffectsSettingsActivity : Activity() {
         root.addView(panelSurfaceCard())
         root.addView(hapticsCard())
         root.addView(transitionCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun panelSurfaceCard(): LinearLayout = GlassUi.glassCard(this).apply {

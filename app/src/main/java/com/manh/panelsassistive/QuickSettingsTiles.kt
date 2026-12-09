@@ -129,6 +129,7 @@ object QuickSettingsTiles {
     fun isActionActive(context: Context, action: String): Boolean =
         when (ActionDispatcher.selectedActionType(action)) {
             ActionDispatcher.FLASHLIGHT -> AppPrefs.flashlightEnabled(context)
+            ActionDispatcher.KEEP_SCREEN_ON -> AppPrefs.keepScreenOn(context)
             ActionDispatcher.TOGGLE_FLOAT_BALL -> AppPrefs.floatBallEnabled(context) && FloatBallService.running
             ActionDispatcher.BACKGROUND_RECORDING -> BackgroundRecordingService.isActive
             ActionDispatcher.ROTATION_360 -> {

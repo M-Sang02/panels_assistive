@@ -34,7 +34,7 @@ class CircleSearchSettingsActivity : Activity() {
         ))
         root.addView(triggerCard())
         root.addView(infoCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun triggerCard(): LinearLayout = GlassUi.glassCard(this).apply {

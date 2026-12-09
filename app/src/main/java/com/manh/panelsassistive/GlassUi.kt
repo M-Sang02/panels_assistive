@@ -13,9 +13,11 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -103,6 +105,39 @@ object GlassUi {
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(PAGE_TOP, PAGE_MID, PAGE_BOTTOM)
         )
+
+    /**
+     * Swaps the settings page while keeping the previous scroll offset. These
+     * pages rebuild on every tap (chevrons, colour chips, switches), and a
+     * fresh ScrollView would otherwise jump back to the top each time.
+     */
+    fun setPageContent(activity: Activity, content: View) {
+        val previous = findScrollOffset(activity.findViewById(android.R.id.content))
+        activity.setContentView(content)
+        if (previous <= 0) return
+        content.post { findScrollView(content)?.scrollTo(0, previous) }
+    }
+
+    private fun findScrollOffset(view: View?): Int {
+        if (view is ScrollView) return view.scrollY
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                val offset = findScrollOffset(view.getChildAt(index))
+                if (offset > 0) return offset
+            }
+        }
+        return 0
+    }
+
+    private fun findScrollView(view: View?): ScrollView? {
+        if (view is ScrollView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findScrollView(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
 
     fun glassSurface(context: Context, radiusDp: Int = 20): Drawable {
         val inset = dp(context, 1).coerceAtLeast(1)

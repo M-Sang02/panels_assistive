@@ -142,12 +142,12 @@ class WidgetPanelSettingsActivity : Activity() {
                 finish()
                 startActivity(Intent(this, WidgetPanelSettingsActivity::class.java))
             })
-            setContentView(glassPage(content))
+            GlassUi.setPageContent(this, glassPage(content))
             return
         }
         if (landscape && !AppPrefs.landscapeWidgetLayoutEnabled(this)) {
             content.addView(text(getString(R.string.enable_landscape_panels_first), 15, secondary))
-            setContentView(glassPage(content))
+            GlassUi.setPageContent(this, glassPage(content))
             return
         }
         if (AppPrefs.landscapeWidgetLayoutEnabled(this)) content.addView(orientationTabs())
@@ -237,7 +237,7 @@ class WidgetPanelSettingsActivity : Activity() {
             isFillViewport = true
             addView(content)
         }
-        setContentView(glassPage(scroll))
+        GlassUi.setPageContent(this, glassPage(scroll))
         renderPanelPicker()
         renderPreview()
     }

@@ -43,7 +43,7 @@ class ThemeSettingsActivity : Activity() {
         root.addView(iconColorCard())
         root.addView(resetCard())
         root.addView(iconPackCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun paletteCard(): LinearLayout = GlassUi.glassCard(this).apply {

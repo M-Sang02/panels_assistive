@@ -20,6 +20,7 @@ class ActionGlyphView(
             ActionDispatcher.BRIGHTNESS_SLIDER -> "sun"
             ActionDispatcher.MEDIA_VOLUME -> "volume-2"
             ActionDispatcher.AUTO_ROTATION -> "smartphone"
+            ActionDispatcher.KEEP_SCREEN_ON -> "coffee"
             ActionDispatcher.ROTATION_360 -> when (ActionDispatcher.rotationMode(action)) {
                 RotationController.MODE_LANDSCAPE -> "rotate-cw"
                 RotationController.MODE_PORTRAIT -> "rectangle-vertical"

@@ -2799,6 +2799,7 @@ object ActionDispatcher {
     const val OPEN_SELECTED_APP = "open_selected_app"
     const val OPEN_SELECTED_SHORTCUT = "open_selected_shortcut"
     const val AUTO_ROTATION = "auto_rotation"
+    const val KEEP_SCREEN_ON = "keep_screen_on"
     const val ROTATION_360 = "rotation_360"
     const val CIRCLE_SEARCH = "circle_search"
     const val NAV_GROUP = "navigation_group"
@@ -2809,8 +2810,9 @@ object ActionDispatcher {
     private const val MAX_HIDE_MINUTES = 24 * 60
 
     private val QUICK_ACTION_IDS = setOf(
-        WIDGET_POPUP, BACKGROUND_RECORDING, FLASHLIGHT, AUTO_ROTATION, ROTATION_360, CIRCLE_SEARCH,
-        NOTIFICATION_PANEL, NAV_BACK, NAV_HOME, NAV_RECENTS, CALL_ASSISTANT, OPEN_ASSISTANT_SETTINGS
+        WIDGET_POPUP, BACKGROUND_RECORDING, FLASHLIGHT, AUTO_ROTATION, KEEP_SCREEN_ON,
+        ROTATION_360, CIRCLE_SEARCH, NOTIFICATION_PANEL, NAV_BACK, NAV_HOME, NAV_RECENTS,
+        CALL_ASSISTANT, OPEN_ASSISTANT_SETTINGS
     )
 
     private val SELECTABLE_ACTION_IDS = QUICK_ACTION_IDS + setOf(
@@ -2833,6 +2835,7 @@ object ActionDispatcher {
         add(ActionChoice(BACKGROUND_RECORDING, context.getString(R.string.action_background_recording)))
         add(ActionChoice(FLASHLIGHT, context.getString(R.string.action_flashlight)))
         add(ActionChoice(AUTO_ROTATION, context.getString(R.string.action_auto_rotation)))
+        add(ActionChoice(KEEP_SCREEN_ON, context.getString(R.string.action_keep_screen_on)))
         add(ActionChoice(ROTATION_360, context.getString(R.string.action_rotate_360)))
         add(ActionChoice(CIRCLE_SEARCH, context.getString(R.string.action_circle_search)))
         add(ActionChoice(OPEN_SELECTED_APP, context.getString(R.string.action_open_selected_app)))
@@ -3171,6 +3174,7 @@ object ActionDispatcher {
                 }
             }
             CIRCLE_SEARCH -> CircleSearch.trigger(context)
+            KEEP_SCREEN_ON -> toggleKeepScreenOn(context)
             ROTATION_360 -> RotationController.trigger(context)
             TOGGLE_FLOAT_BALL -> {
                 if (FloatBallService.running && AppPrefs.floatBallEnabled(context)) {
@@ -3194,6 +3198,44 @@ object ActionDispatcher {
             OPEN_APP -> context.startActivity(
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
+        }
+    }
+
+    /**
+     * Keep-screen-on: raises SCREEN_OFF_TIMEOUT to the maximum and restores the
+     * saved timeout when turned off. Shared by gestures, assistant, quick tiles
+     * and the expansion-panel buttons.
+     */
+    fun toggleKeepScreenOn(context: Context) {
+        if (!Settings.System.canWrite(context)) {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                    .setData(android.net.Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        try {
+            if (AppPrefs.keepScreenOn(context)) {
+                Settings.System.putInt(
+                    context.contentResolver,
+                    Settings.System.SCREEN_OFF_TIMEOUT,
+                    AppPrefs.keepScreenOnTimeout(context)
+                )
+                AppPrefs.setKeepScreenOn(context, false)
+            } else {
+                val previous = Settings.System.getInt(
+                    context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 60000
+                ).takeIf { it in 15000..1800000 } ?: 60000
+                AppPrefs.setKeepScreenOnTimeout(context, previous)
+                Settings.System.putInt(
+                    context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, Int.MAX_VALUE
+                )
+                AppPrefs.setKeepScreenOn(context, true)
+            }
+        } catch (error: Exception) {
+            Log.e("PanelsAssistive", "Unable to toggle keep-screen-on", error)
+            Toast.makeText(context, R.string.keep_screen_on_failed, Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -38,7 +38,7 @@ class AdvancedShortcutsActivity : Activity() {
             )
         )
         root.addView(shortcutsCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun shortcutsCard(): LinearLayout = GlassUi.glassCard(this).apply {

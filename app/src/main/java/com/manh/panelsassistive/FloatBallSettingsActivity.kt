@@ -45,7 +45,7 @@ class FloatBallSettingsActivity : Activity() {
         root.addView(displayCard())
         root.addView(behaviorCard())
         root.addView(edgeHideCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun iconCard(): LinearLayout = GlassUi.glassCard(this).apply {

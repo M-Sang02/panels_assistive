@@ -39,7 +39,7 @@ class RecordingSettingsActivity : Activity() {
         root.addView(sourcesCard())
         root.addView(controlsCard())
         root.addView(permissionCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun sourcesCard(): LinearLayout = GlassUi.glassCard(this).apply {

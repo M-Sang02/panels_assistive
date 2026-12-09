@@ -209,6 +209,8 @@
     <string name="action_nav_group">Three navigation buttons</string>
     <string name="action_call_assistant">Call system assistant (Accessibility)</string>
     <string name="action_auto_rotation">Toggle auto-rotate</string>
+    <string name="action_keep_screen_on">Toggle keep screen on</string>
+    <string name="keep_screen_on_failed">Could not change the screen timeout.</string>
     <string name="action_rotate_360">Rotate 360°</string>
     <string name="rotation_menu_title">Rotate 360°</string>
     <string name="rotation_menu_hint">Pick a fixed direction, or rotate freely in all four directions. Your choice is remembered; tap Rotate 360° again to turn it off.</string>

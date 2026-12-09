@@ -1706,37 +1706,7 @@ class FloatBallService : Service() {
                 }
             }
             "night_light" -> setNightLight(!isNightLight())
-            "keep_screen_on" -> setKeepScreenOn(!AppPrefs.keepScreenOn(this))
-        }
-    }
-
-    /** Raises SCREEN_OFF_TIMEOUT to the maximum and restores the saved value on OFF. */
-    private fun setKeepScreenOn(enable: Boolean): Boolean {
-        if (!Settings.System.canWrite(this)) {
-            promptBrightnessPermission()
-            return false
-        }
-        return try {
-            if (enable) {
-                val previous = Settings.System.getInt(
-                    contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 60000
-                ).takeIf { it in 15000..1800000 } ?: 60000
-                AppPrefs.setKeepScreenOnTimeout(this, previous)
-                Settings.System.putInt(
-                    contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, Int.MAX_VALUE
-                )
-            } else {
-                Settings.System.putInt(
-                    contentResolver,
-                    Settings.System.SCREEN_OFF_TIMEOUT,
-                    AppPrefs.keepScreenOnTimeout(this)
-                )
-            }
-            AppPrefs.setKeepScreenOn(this, enable)
-            true
-        } catch (error: Exception) {
-            Log.e(TAG, "Unable to toggle keep-screen-on", error)
-            false
+            "keep_screen_on" -> ActionDispatcher.toggleKeepScreenOn(this)
         }
     }
 

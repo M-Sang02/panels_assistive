@@ -70,7 +70,7 @@ class GestureSettingsActivity : Activity() {
         root.addView(shortcutCard())
         root.addView(assistantCard())
         root.addView(freeformActionCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     /** Remembered open/closed state per section so a re-render alone never collapses it. */

@@ -144,7 +144,7 @@ class AdvancedSettingsActivity : Activity() {
         root.addView(widgetPromptCard())
         root.addView(backupCard())
         root.addView(statusCard())
-        setContentView(ScrollView(this).apply { addView(root) })
+        GlassUi.setPageContent(this, ScrollView(this).apply { addView(root) })
     }
 
     private fun shortcutsCard(): LinearLayout = GlassUi.glassCard(this).apply {
