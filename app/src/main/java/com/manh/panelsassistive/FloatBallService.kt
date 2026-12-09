@@ -1322,9 +1322,9 @@ class FloatBallService : Service() {
         val sliderKeys = AppPrefs.expansionSliders(this)
         val ringerChoices = AppPrefs.expansionRingerModes(this).filter { it.enabled }
         val showRinger = audio != null && ringerChoices.isNotEmpty()
-        val widthDp = (28 + 48 * sliderKeys.size).coerceIn(200, 380)
-        // Icon row + 156dp bars + panel padding, plus the mode pill when shown.
-        val baseHeightDp = 213 + if (showRinger) 48 else 0
+        val widthDp = (28 + 50 * sliderKeys.size).coerceIn(200, 390)
+        // Icon row + 172dp bars + panel padding, plus the mode pill when shown.
+        val baseHeightDp = 229 + if (showRinger) 48 else 0
 
         // Bar order and visibility come from Cài đặt → Bảng mở rộng; media is last
         // by default so it sits at the far right edge of the panel.
@@ -1681,9 +1681,9 @@ class FloatBallService : Service() {
             addView(
                 track,
                 if (panelLandscape) {
-                    LinearLayout.LayoutParams(dp(268), dp(56))
+                    LinearLayout.LayoutParams(dp(360), dp(56))
                 } else {
-                    LinearLayout.LayoutParams(dp(92), dp(240))
+                    LinearLayout.LayoutParams(dp(92), dp(268))
                 }.apply { topMargin = dp(10) }
             )
             addView(optionsRow, LinearLayout.LayoutParams(
@@ -1693,8 +1693,8 @@ class FloatBallService : Service() {
         }
         showOverlayPanel(
             panel,
-            dp(if (panelLandscape) 300 else 252),
-            dp(if (panelLandscape) 232 else 408),
+            dp(if (panelLandscape) 392 else 252),
+            dp(if (panelLandscape) 232 else 436),
             windowBackground = sharedPanelBackground(),
             surface = OverlaySurface.BRIGHTNESS,
             cornerDp = AppPrefs.sharedPanelCorner(this)
@@ -1811,7 +1811,8 @@ class FloatBallService : Service() {
 
     /**
      * Rounded two-tone pill: a translucent accent track with a solid accent
-     * fill up to a white handle line that always stays inside the pill.
+     * fill up to the current value. The edge between the two tones is the
+     * thumb, so nothing is ever drawn outside the pill silhouette.
      * Drawn vertically, or horizontally when the panel sits in landscape.
      */
     private inner class VerticalBrightnessTrackView(
@@ -1824,15 +1825,10 @@ class FloatBallService : Service() {
     ) : View(context) {
         private val density = resources.displayMetrics.density
         private val margin = 6f * density
-        private val handleHalf = 1.3f * density
-        private val handleInset = 2f * density
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = GlassUi.withAlpha(GlassUi.SLIDER_COLOR, 0.26f)
         }
         private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassUi.SLIDER_COLOR }
-        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(235, 255, 255, 255)
-        }
         private var value = initialProgress.coerceIn(0, maximum)
         private var tracking = false
         private var changed = false
@@ -1852,15 +1848,12 @@ class FloatBallService : Service() {
             val half = (width / 2f - 3f * density).coerceAtLeast(5f * density)
             val radius = half
             canvas.drawRoundRect(cx - half, top, cx + half, bottom, radius, radius, trackPaint)
-            // Clamp the handle inside the pill so it never pokes past the frame.
-            val y = (bottom - (bottom - top) * fraction)
-                .coerceIn(top + handleHalf, bottom - handleHalf)
-            val fillTop = if (fraction >= 1f) top else y
-            if (fillTop < bottom - 0.5f) {
+            val y = (bottom - (bottom - top) * fraction).coerceIn(top, bottom)
+            if (y < bottom - 0.5f) {
                 val topRadius = if (fraction >= 1f) radius else 2.5f * density
                 val active = Path().apply {
                     addRoundRect(
-                        RectF(cx - half, fillTop, cx + half, bottom),
+                        RectF(cx - half, y, cx + half, bottom),
                         floatArrayOf(
                             topRadius, topRadius,
                             topRadius, topRadius,
@@ -1872,11 +1865,6 @@ class FloatBallService : Service() {
                 }
                 canvas.drawPath(active, activePaint)
             }
-            canvas.drawRoundRect(
-                cx - half + handleInset, y - handleHalf,
-                cx + half - handleInset, y + handleHalf,
-                handleHalf, handleHalf, handlePaint
-            )
         }
 
         private fun drawHorizontal(canvas: Canvas, fraction: Float) {
@@ -1887,14 +1875,12 @@ class FloatBallService : Service() {
             val half = (height / 2f - 3f * density).coerceAtLeast(5f * density)
             val radius = half
             canvas.drawRoundRect(left, cy - half, right, cy + half, radius, radius, trackPaint)
-            val x = (left + (right - left) * fraction)
-                .coerceIn(left + handleHalf, right - handleHalf)
-            val fillRight = if (fraction >= 1f) right else x
-            if (fillRight > left + 0.5f) {
+            val x = (left + (right - left) * fraction).coerceIn(left, right)
+            if (x > left + 0.5f) {
                 val rightRadius = if (fraction >= 1f) radius else 2.5f * density
                 val active = Path().apply {
                     addRoundRect(
-                        RectF(left, cy - half, fillRight, cy + half),
+                        RectF(left, cy - half, x, cy + half),
                         floatArrayOf(
                             radius, radius,
                             rightRadius, rightRadius,
@@ -1906,11 +1892,6 @@ class FloatBallService : Service() {
                 }
                 canvas.drawPath(active, activePaint)
             }
-            canvas.drawRoundRect(
-                x - handleHalf, cy - half + handleInset,
-                x + handleHalf, cy + half - handleInset,
-                handleHalf, handleHalf, handlePaint
-            )
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1962,7 +1943,7 @@ class FloatBallService : Service() {
             }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { bottomMargin = dp(6) })
             addView(VerticalBrightnessTrackView(this@FloatBallService, maximum.coerceAtLeast(1), progress, {
                 onChanged(it)
-            }, onFinished), LinearLayout.LayoutParams(dp(44), dp(156)))
+            }, onFinished), LinearLayout.LayoutParams(dp(36), dp(172)))
         }
         parent.addView(column, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
     }
