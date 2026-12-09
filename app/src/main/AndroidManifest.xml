@@ -175,6 +175,7 @@
         <activity
             android:name=".PanelsHomeActivity"
             android:exported="true"
+            android:theme="@style/LauncherTheme"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:stateNotNeeded="true">

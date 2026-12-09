@@ -56,7 +56,7 @@ class LauncherSettingsActivity : Activity() {
         root.addView(GlassUi.pageHeader(
             this,
             "Cài đặt launcher",
-            "Lưới ứng dụng, đồng hồ, hiệu ứng mở app và lối tắt hệ thống."
+            "Trang ứng dụng, dock, thanh tìm kiếm, hiệu ứng mở app và lối tắt hệ thống."
         ))
         root.addView(gridCard())
         root.addView(clockCard())
@@ -108,9 +108,17 @@ class LauncherSettingsActivity : Activity() {
             AppPrefs.launcherShowLabels(this@LauncherSettingsActivity)
         ) { AppPrefs.setLauncherShowLabels(this@LauncherSettingsActivity, it) })
         addView(styledSwitch(
+            "Hiện thanh tìm kiếm trên màn hình chính",
+            AppPrefs.launcherSearchBar(this@LauncherSettingsActivity)
+        ) { AppPrefs.setLauncherSearchBar(this@LauncherSettingsActivity, it) })
+        addView(styledSwitch(
             "Nền mờ khi mở menu nhấn giữ",
             AppPrefs.launcherMenuBlur(this@LauncherSettingsActivity)
         ) { AppPrefs.setLauncherMenuBlur(this@LauncherSettingsActivity, it) })
+        addView(hint(
+            "Vuốt ngang để chuyển trang, vuốt sang phải từ trang đầu để mở trang tiện ích. " +
+                "Nhấn giữ ứng dụng để ghim vào dock hoặc xem thông tin."
+        ))
         addView(hint(
             "Nền mờ được Panels tự vẽ từ ảnh chụp màn hình nên không cần máy hỗ trợ làm mờ hệ thống."
         ))
@@ -193,13 +201,24 @@ class LauncherSettingsActivity : Activity() {
         ) {
             PanelsHomeActivity.openDefaultHomeSettings(this@LauncherSettingsActivity)
         })
-        addView(hint("Nhấn giữ một widget trên màn hình chính để xoá; nhấn giữ lối tắt để bỏ ghim."))
+        addView(hint("Nhấn giữ một widget trên trang tiện ích để xoá; nhấn giữ lối tắt để bỏ ghim."))
+        addView(GlassUi.actionButton(this@LauncherSettingsActivity, "Đặt lại dock về mặc định") {
+            AppPrefs.resetLauncherDock(this@LauncherSettingsActivity)
+            Toast.makeText(
+                this@LauncherSettingsActivity,
+                "Dock sẽ dùng lại 4 ứng dụng đầu tiên",
+                Toast.LENGTH_SHORT
+            ).show()
+            render()
+        })
         addView(GlassUi.actionButton(this@LauncherSettingsActivity, "Đặt lại cài đặt launcher") {
             AppPrefs.setLauncherColumns(this@LauncherSettingsActivity, 0)
             AppPrefs.setLauncherShowClock(this@LauncherSettingsActivity, true)
             AppPrefs.setLauncherShowLabels(this@LauncherSettingsActivity, true)
+            AppPrefs.setLauncherSearchBar(this@LauncherSettingsActivity, true)
             AppPrefs.setLauncherOpenEffect(this@LauncherSettingsActivity, "fade")
             AppPrefs.setLauncherMenuBlur(this@LauncherSettingsActivity, true)
+            AppPrefs.resetLauncherDock(this@LauncherSettingsActivity)
             Toast.makeText(
                 this@LauncherSettingsActivity,
                 "Đã đặt lại cài đặt launcher",

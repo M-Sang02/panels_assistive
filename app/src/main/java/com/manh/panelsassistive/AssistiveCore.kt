@@ -347,6 +347,8 @@ object AppPrefs {
     private const val KEY_LAUNCHER_MENU_BLUR = "launcher_menu_blur"
     private const val KEY_LAUNCHER_WIDGETS = "launcher_widgets"
     private const val KEY_LAUNCHER_SHORTCUTS = "launcher_shortcuts"
+    private const val KEY_LAUNCHER_DOCK = "launcher_dock"
+    private const val KEY_LAUNCHER_SEARCH_BAR = "launcher_search_bar"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
     private const val KEY_CLOCK_LUNAR = "clock_lunar_enabled"
@@ -599,6 +601,27 @@ object AppPrefs {
 
     fun setLauncherMenuBlur(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_LAUNCHER_MENU_BLUR, enabled).apply()
+    }
+
+    /** Flat component strings in the dock; null means "not customised yet". */
+    fun launcherDock(context: Context): List<String>? =
+        store(context).getString(KEY_LAUNCHER_DOCK, null)
+            ?.split('|')
+            ?.filter { it.isNotBlank() }
+
+    fun setLauncherDock(context: Context, dock: List<String>) {
+        store(context).edit().putString(KEY_LAUNCHER_DOCK, dock.joinToString("|")).apply()
+    }
+
+    fun resetLauncherDock(context: Context) {
+        store(context).edit().remove(KEY_LAUNCHER_DOCK).apply()
+    }
+
+    fun launcherSearchBar(context: Context): Boolean =
+        store(context).getBoolean(KEY_LAUNCHER_SEARCH_BAR, true)
+
+    fun setLauncherSearchBar(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_LAUNCHER_SEARCH_BAR, enabled).apply()
     }
 
     fun launcherWidgetIds(context: Context): List<Int> =
