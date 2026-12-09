@@ -247,7 +247,9 @@
     <string name="microphone_permission_denied">Cần quyền Micro để ghi âm nền.</string>
     <string name="recording_notification_permission_denied">Cần quyền thông báo để hiển thị trạng thái và thời lượng ghi âm.</string>
     <string name="recording_overlay_permission_required">Cho phép hiển thị trên ứng dụng khác để thấy nút điều khiển ghi âm.</string>
-    <string name="recording_notification_channel">Ghi âm nền</string>
+    <string name="notification_channel_background">Thông báo ứng dụng hoạt động nền</string>
+    <string name="notification_channel_recording">Thông báo ghi âm nhanh</string>
+    <string name="notification_channel_other">Thông báo khác</string>
     <string name="recording_notification_title">Ghi âm Panels Assistive</string>
     <string name="recording_notification_active">Đang ghi âm nền</string>
     <string name="recording_notification_paused">Đã tạm dừng ghi âm nền</string>
@@ -343,7 +345,6 @@
     <string name="project_status_section">TRẠNG THÁI DỰ ÁN</string>
     <string name="implemented_title">Tính năng đang hoạt động</string>
     <string name="implemented_description">Bóng nổi tùy biến có chạm ba lần, làm mờ khi chờ và rung tùy chọn; bảng tiện ích; ghi âm nền kèm thời lượng; điều hướng, gọi trợ lý, chỉnh độ sáng, âm lượng, đèn pin và Cài đặt nhanh.</string>
-    <string name="float_ball_notification_channel">Điều khiển Panels Assistive</string>
     <string name="float_ball_notification_title">Bóng nổi đang hoạt động</string>
     <string name="float_ball_notification_text">Chạm bóng nổi để thực hiện thao tác đã gán.</string>
     <string name="float_ball_fgs_subtype">Phím tắt hỗ trợ và bảng tiện ích nổi do người dùng bật</string>

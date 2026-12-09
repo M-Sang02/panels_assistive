@@ -1,8 +1,11 @@
 package com.manh.panelsassistive
 
 import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Color
+import android.os.Build
 
 /** One palette drives the app screens, floating panels and the home-screen widgets. */
 data class AppTheme(
@@ -185,5 +188,54 @@ class PanelsApp : Application() {
         // Realtime redraw of volume/brightness cards after hardware-key changes.
         WidgetLevelObserver.ensure(this)
         HideFromRecents.install(this)
+        NotificationChannels.ensure(this)
+    }
+}
+
+/**
+ * The three notification categories the app shows under its entry in system
+ * settings, so each one can be switched on or off separately there.
+ */
+object NotificationChannels {
+    /** Ongoing card that keeps the floating shortcuts alive. */
+    const val BACKGROUND = "float_ball"
+
+    /** Quick background recording status with its controls. */
+    const val RECORDING = "background_recording"
+
+    /** Anything else, including future notifications. */
+    const val OTHER = "panels_other"
+
+    private val KEPT = setOf(BACKGROUND, RECORDING, OTHER)
+
+    fun ensure(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // Re-creating a channel updates its name and keeps the user's switches.
+        create(context, manager, BACKGROUND, R.string.notification_channel_background)
+        create(context, manager, RECORDING, R.string.notification_channel_recording)
+        create(context, manager, OTHER, R.string.notification_channel_other)
+        // Drop duplicates and obsolete categories left by older versions.
+        manager.notificationChannels
+            .filter { it.id !in KEPT }
+            .forEach { channel -> runCatching { manager.deleteNotificationChannel(channel.id) } }
+    }
+
+    private fun create(
+        context: Context,
+        manager: NotificationManager,
+        id: String,
+        nameRes: Int
+    ) {
+        val channel = NotificationChannel(
+            id,
+            context.getString(nameRes),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+        }
+        manager.createNotificationChannel(channel)
     }
 }

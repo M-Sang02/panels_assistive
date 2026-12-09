@@ -1,7 +1,6 @@
 package com.manh.panelsassistive
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -72,7 +71,7 @@ class BackgroundRecordingService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        createNotificationChannel()
+        NotificationChannels.ensure(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -574,7 +573,7 @@ class BackgroundRecordingService : Service() {
             getString(R.string.recording_notification_active)
         }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, NotificationChannels.RECORDING)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
@@ -610,7 +609,7 @@ class BackgroundRecordingService : Service() {
         )
         val libraryIntent = recordingLibraryPendingIntent()
         val notification = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
+            Notification.Builder(this, NotificationChannels.RECORDING)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
@@ -645,16 +644,6 @@ class BackgroundRecordingService : Service() {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.recording_notification_channel),
-            NotificationManager.IMPORTANCE_LOW
-        )
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
-    }
-
     private fun closeOutputDescriptor() {
         try {
             outputDescriptor?.close()
@@ -688,7 +677,6 @@ class BackgroundRecordingService : Service() {
 
     companion object {
         private const val TAG = "BackgroundRecording"
-        private const val CHANNEL_ID = "background_recording"
         private const val NOTIFICATION_ID = 52
         private const val REQUEST_PAUSE = 1
         private const val REQUEST_STOP = 2

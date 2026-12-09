@@ -4,8 +4,6 @@ import android.Manifest
 import android.app.Dialog
 import android.app.AlertDialog
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.appwidget.AppWidgetHost
@@ -225,7 +223,7 @@ class FloatBallService : Service() {
             }
         }
         widgetHost = AppWidgetHost(applicationContext, WIDGET_HOST_ID)
-        createNotificationChannel()
+        NotificationChannels.ensure(this)
         startInForeground()
         PanelsAccessibilityEnvironment.addListener(environmentListener)
         val filter = IntentFilter().apply {
@@ -368,10 +366,6 @@ class FloatBallService : Service() {
                 applyEnvironment()
                 return START_STICKY
             }
-            ACTION_UPDATE_NOTIFICATION -> {
-                startInForeground()
-                return START_STICKY
-            }
             ACTION_UPDATE_POPUP_APPEARANCE -> {
                 popupDialog?.window?.let { window -> applyPopupBlur(window, overlaySurface) }
                 if (popupDialog?.isShowing == true) {
@@ -462,19 +456,14 @@ class FloatBallService : Service() {
      * "running in background" notification instead of a custom blue banner.
      */
     private fun buildNotification(): Notification {
-        val hidden = AppPrefs.hideFloatNotification(this)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            // The quiet channel already has sound and vibration disabled.
-            Notification.Builder(
-                this,
-                if (hidden) NOTIFICATION_CHANNEL_QUIET else NOTIFICATION_CHANNEL
-            )
+            // The channel already has sound and vibration disabled.
+            Notification.Builder(this, NotificationChannels.BACKGROUND)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this).apply {
                 @Suppress("DEPRECATION")
-                setPriority(if (hidden) Notification.PRIORITY_MIN else Notification.PRIORITY_LOW)
-                if (hidden) setSound(null)
+                setPriority(Notification.PRIORITY_LOW)
             }
         }
         return builder
@@ -503,30 +492,6 @@ class FloatBallService : Service() {
         drawable?.setBounds(0, 0, sizePx, sizePx)
         drawable?.draw(canvas)
         return bitmap
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        listOf(
-            NOTIFICATION_CHANNEL to NotificationManager.IMPORTANCE_LOW,
-            // Foreground services must show a notification; MIN keeps it at the
-            // bottom of the shade without sound, badge or status-bar icon.
-            NOTIFICATION_CHANNEL_QUIET to NotificationManager.IMPORTANCE_MIN
-        ).forEach { (id, importance) ->
-            val channel = NotificationChannel(
-                id,
-                getString(R.string.float_ball_notification_channel) +
-                    if (id == NOTIFICATION_CHANNEL_QUIET) " (ẩn)" else "",
-                importance
-            ).apply {
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            manager.createNotificationChannel(channel)
-        }
     }
 
     private fun showFloatBall() {
@@ -3724,8 +3689,6 @@ class FloatBallService : Service() {
         const val ACTION_UPDATE_FLOAT_BALL = "com.manh.panelsassistive.action.UPDATE_FLOAT_BALL"
         const val ACTION_UPDATE_POPUP_APPEARANCE =
             "com.manh.panelsassistive.action.UPDATE_POPUP_APPEARANCE"
-        const val ACTION_UPDATE_NOTIFICATION =
-            "com.manh.panelsassistive.action.UPDATE_NOTIFICATION"
         private const val MEDIA_VOLUME_RELEASE_DELAY_MS = 500L
         /** Small pause so the removed overlay windows are gone before the scan. */
         private const val SCREEN_SEARCH_HIDE_DELAY_MS = 120L
@@ -3737,8 +3700,6 @@ class FloatBallService : Service() {
         private const val ACTION_TOGGLE_FLASHLIGHT = "com.manh.panelsassistive.action.TOGGLE_FLASHLIGHT"
         const val WIDGET_HOST_ID = 0x5041
         private const val TAG = "FloatBallService"
-        private const val NOTIFICATION_CHANNEL = "float_ball"
-        private const val NOTIFICATION_CHANNEL_QUIET = "float_ball_quiet"
         private const val NOTIFICATION_ID = 41
         @Volatile
         var running: Boolean = false
@@ -3850,15 +3811,6 @@ class FloatBallService : Service() {
             context.startService(
                 Intent(context, FloatBallService::class.java).apply {
                     action = ACTION_UPDATE_POPUP_APPEARANCE
-                }
-            )
-        }
-
-        fun refreshNotification(context: Context) {
-            if (!running) return
-            context.startService(
-                Intent(context, FloatBallService::class.java).apply {
-                    action = ACTION_UPDATE_NOTIFICATION
                 }
             )
         }

@@ -249,7 +249,9 @@
     <string name="microphone_permission_denied">Microphone permission is required for background recording.</string>
     <string name="recording_notification_permission_denied">Notification permission is needed to show recording status and duration.</string>
     <string name="recording_overlay_permission_required">Allow display over other apps to show recording controls.</string>
-    <string name="recording_notification_channel">Background recording</string>
+    <string name="notification_channel_background">Background app notifications</string>
+    <string name="notification_channel_recording">Quick recording notifications</string>
+    <string name="notification_channel_other">Other notifications</string>
     <string name="recording_notification_title">Panels Assistive recording</string>
     <string name="recording_notification_active">Recording audio in the background</string>
     <string name="recording_notification_paused">Background recording is paused</string>
@@ -346,7 +348,6 @@
     <string name="project_status_section">PROJECT STATUS</string>
     <string name="implemented_title">Working features</string>
     <string name="implemented_description">Customizable Float Ball with triple-tap actions, idle dimming and optional haptics; widget panels; background recording with elapsed-time notifications; navigation and assistant actions; and brightness, volume, flashlight and Quick Settings controls.</string>
-    <string name="float_ball_notification_channel">Panels Assistive controls</string>
     <string name="float_ball_notification_title">Float Ball is active</string>
     <string name="float_ball_notification_text">Tap the floating shortcut to run its assigned action.</string>
     <string name="float_ball_fgs_subtype">User-enabled floating assistive shortcut and widget popup</string>
