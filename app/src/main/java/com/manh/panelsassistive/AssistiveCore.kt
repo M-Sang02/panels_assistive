@@ -338,6 +338,8 @@ object AppPrefs {
     private const val KEY_ROTATION_ORIGINAL_USER = "rotation_original_user"
     private const val KEY_ROTATION_LAST_MODE = "rotation_last_mode"
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
+    private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    private const val KEY_KEEP_SCREEN_ON_TIMEOUT = "keep_screen_on_timeout"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
     private const val KEY_CLOCK_LUNAR = "clock_lunar_enabled"
@@ -529,7 +531,8 @@ object AppPrefs {
 
     /** Quick buttons that flank the ringer pill: one slot per side, null = empty side. */
     val QUICK_TOGGLE_KEYS = listOf(
-        "auto_brightness", "media_play_pause", "torch", "auto_rotate", "night_light"
+        "auto_brightness", "media_play_pause", "torch", "auto_rotate", "night_light",
+        "keep_screen_on"
     )
     const val EXPANSION_QUICK_TOGGLE_SLOTS = 2
 
@@ -2703,6 +2706,21 @@ object AppPrefs {
 
     fun setFlashlightEnabled(context: Context, enabled: Boolean) {
         store(context).edit().putBoolean(KEY_FLASHLIGHT_ENABLED, enabled).apply()
+    }
+
+    fun keepScreenOn(context: Context) =
+        store(context).getBoolean(KEY_KEEP_SCREEN_ON, false)
+
+    fun setKeepScreenOn(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_KEEP_SCREEN_ON, enabled).apply()
+    }
+
+    /** Screen timeout saved before "keep screen on" raised it to the maximum. */
+    fun keepScreenOnTimeout(context: Context) =
+        store(context).getInt(KEY_KEEP_SCREEN_ON_TIMEOUT, 60000)
+
+    fun setKeepScreenOnTimeout(context: Context, millis: Int) {
+        store(context).edit().putInt(KEY_KEEP_SCREEN_ON_TIMEOUT, millis).apply()
     }
 
     fun setPendingOverlayEnable(context: Context, pending: Boolean) {

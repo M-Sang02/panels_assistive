@@ -1626,6 +1626,24 @@ class FloatBallService : Service() {
             // secure setting needs a moment before it reads back as ON.
             handler.postDelayed({ refresh() }, 420)
         }
+        // Live state while the panel is open: hardware keys (torch, headset
+        // play/pause) or another app can flip these without our knowledge.
+        val poll = object : Runnable {
+            override fun run() {
+                refresh()
+                handler.postDelayed(this, 700)
+            }
+        }
+        button.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                handler.removeCallbacks(poll)
+                handler.post(poll)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                handler.removeCallbacks(poll)
+            }
+        })
         refresh()
         return button
     }
@@ -1639,6 +1657,7 @@ class FloatBallService : Service() {
             Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
         } catch (_: Exception) { false }
         "night_light" -> isNightLight()
+        "keep_screen_on" -> AppPrefs.keepScreenOn(this)
         else -> false
     }
 
@@ -1648,6 +1667,7 @@ class FloatBallService : Service() {
         "torch" -> "flashlight"
         "auto_rotate" -> "rotate-cw"
         "night_light" -> "moon"
+        "keep_screen_on" -> "coffee"
         else -> "zap"
     }
 
@@ -1657,6 +1677,7 @@ class FloatBallService : Service() {
         "torch" -> "Đèn pin"
         "auto_rotate" -> "Xoay màn hình"
         "night_light" -> "Ánh sáng đêm"
+        "keep_screen_on" -> "Giữ màn hình luôn sáng"
         else -> "Lối tắt nhanh"
     }
 
@@ -1685,6 +1706,37 @@ class FloatBallService : Service() {
                 }
             }
             "night_light" -> setNightLight(!isNightLight())
+            "keep_screen_on" -> setKeepScreenOn(!AppPrefs.keepScreenOn(this))
+        }
+    }
+
+    /** Raises SCREEN_OFF_TIMEOUT to the maximum and restores the saved value on OFF. */
+    private fun setKeepScreenOn(enable: Boolean): Boolean {
+        if (!Settings.System.canWrite(this)) {
+            promptBrightnessPermission()
+            return false
+        }
+        return try {
+            if (enable) {
+                val previous = Settings.System.getInt(
+                    contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 60000
+                ).takeIf { it in 15000..1800000 } ?: 60000
+                AppPrefs.setKeepScreenOnTimeout(this, previous)
+                Settings.System.putInt(
+                    contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, Int.MAX_VALUE
+                )
+            } else {
+                Settings.System.putInt(
+                    contentResolver,
+                    Settings.System.SCREEN_OFF_TIMEOUT,
+                    AppPrefs.keepScreenOnTimeout(this)
+                )
+            }
+            AppPrefs.setKeepScreenOn(this, enable)
+            true
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to toggle keep-screen-on", error)
+            false
         }
     }
 

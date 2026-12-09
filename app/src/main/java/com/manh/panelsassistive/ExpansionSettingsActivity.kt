@@ -275,7 +275,8 @@ class ExpansionSettingsActivity : Activity() {
             this,
             "Chọn nút nhanh",
             items,
-            subtitle = "Nút bên ${quickSide(slot)} cạnh chế độ chuông"
+            subtitle = "Nút bên ${quickSide(slot)} cạnh chế độ chuông",
+            searchable = false
         ) { item ->
             AppPrefs.setExpansionQuickToggle(this, slot, item.id)
             render()
@@ -298,6 +299,7 @@ class ExpansionSettingsActivity : Activity() {
         "media_play_pause" -> "Tiếp tục/tạm dừng nhạc"
         "torch" -> "Bật/tắt đèn"
         "auto_rotate" -> "Bật/tắt xoay"
+        "keep_screen_on" -> "Bật/tắt giữ màn hình luôn chạy"
         else -> "Bật/tắt ánh sáng đêm"
     }
 
@@ -306,6 +308,7 @@ class ExpansionSettingsActivity : Activity() {
         "media_play_pause" -> "play"
         "torch" -> "flashlight"
         "auto_rotate" -> "rotate-cw"
+        "keep_screen_on" -> "coffee"
         else -> "moon"
     }
 
