@@ -647,21 +647,24 @@ class PanelsHomeActivity : Activity() {
             val items = runCatching { LauncherShortcut.queryAll(this) }
                 .getOrNull()
                 .orEmpty()
-                .sortedBy { it.packageName }
+                .sortedBy { it.`package`.orEmpty() }
                 .mapNotNull { info ->
-                    val label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
-                        ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
-                        ?: return@mapNotNull null
+                    val packageName = info.`package` ?: return@mapNotNull null
+                    if (packageName == this.packageName) return@mapNotNull null
+                    val shortcutId = info.id ?: return@mapNotNull null
+                    val label = (info.shortLabel ?: info.longLabel)
+                        ?.toString()?.trim().orEmpty()
+                    if (label.isEmpty()) return@mapNotNull null
                     val value = LauncherShortcut.encode(
-                        info.packageName,
-                        info.id,
+                        packageName,
+                        shortcutId,
                         info.intent?.toUri(0)
                     )
                     if (!seen.add(value)) return@mapNotNull null
                     GlassDialogs.Item(
                         id = value,
                         label = label,
-                        caption = info.packageName,
+                        caption = packageName,
                         iconDrawable = LauncherShortcut.shortcutIcon(this, value, dp(34))
                     )
                 }
