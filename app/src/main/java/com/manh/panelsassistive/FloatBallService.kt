@@ -1811,8 +1811,8 @@ class FloatBallService : Service() {
 
     /**
      * Rounded two-tone pill: a translucent accent track with a solid accent
-     * fill up to the current value. The edge between the two tones is the
-     * thumb, so nothing is ever drawn outside the pill silhouette.
+     * fill up to a thin white crossbar thumb. The crossbar is only as wide as
+     * the pill at its height, so it never floats outside the rounded frame.
      * Drawn vertically, or horizontally when the panel sits in landscape.
      */
     private inner class VerticalBrightnessTrackView(
@@ -1825,10 +1825,14 @@ class FloatBallService : Service() {
     ) : View(context) {
         private val density = resources.displayMetrics.density
         private val margin = 6f * density
+        private val handleHalf = 1.4f * density
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = GlassUi.withAlpha(GlassUi.SLIDER_COLOR, 0.26f)
         }
         private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassUi.SLIDER_COLOR }
+        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(240, 255, 255, 255)
+        }
         private var value = initialProgress.coerceIn(0, maximum)
         private var tracking = false
         private var changed = false
@@ -1847,24 +1851,39 @@ class FloatBallService : Service() {
             val cx = width / 2f
             val half = (width / 2f - 3f * density).coerceAtLeast(5f * density)
             val radius = half
-            canvas.drawRoundRect(cx - half, top, cx + half, bottom, radius, radius, trackPaint)
-            val y = (bottom - (bottom - top) * fraction).coerceIn(top, bottom)
-            if (y < bottom - 0.5f) {
-                val topRadius = if (fraction >= 1f) radius else 2.5f * density
-                val active = Path().apply {
-                    addRoundRect(
-                        RectF(cx - half, y, cx + half, bottom),
-                        floatArrayOf(
-                            topRadius, topRadius,
-                            topRadius, topRadius,
-                            radius, radius,
-                            radius, radius
-                        ),
-                        Path.Direction.CW
-                    )
-                }
-                canvas.drawPath(active, activePaint)
+            val pill = Path().apply {
+                addRoundRect(
+                    RectF(cx - half, top, cx + half, bottom),
+                    radius, radius, Path.Direction.CW
+                )
             }
+            canvas.drawPath(pill, trackPaint)
+            val y = (bottom - (bottom - top) * fraction).coerceIn(top, bottom)
+            // Fill is clipped to the pill, so its square top edge can never
+            // poke through the rounded caps at either end of the travel.
+            if (y < bottom - 0.5f) {
+                canvas.save()
+                canvas.clipPath(pill)
+                canvas.drawRect(cx - half, y, cx + half, bottom, activePaint)
+                canvas.restore()
+            }
+            // Crossbar hugs the silhouette: widest in the straight middle,
+            // shortening smoothly over the caps without ever leaving the pill.
+            val lineY = y.coerceIn(top + handleHalf, bottom - handleHalf)
+            val dy = when {
+                lineY < top + radius -> (top + radius) - lineY
+                lineY > bottom - radius -> lineY - (bottom - radius)
+                else -> 0f
+            }
+            val widthAtY = if (dy <= 0f) radius else
+                kotlin.math.sqrt((radius * radius - dy * dy).coerceAtLeast(0f))
+            val lineHalf = (widthAtY + 2f * density * (widthAtY / radius))
+                .coerceAtMost(radius + 2f * density)
+                .coerceAtLeast(2.5f * density)
+            canvas.drawRoundRect(
+                cx - lineHalf, lineY - handleHalf, cx + lineHalf, lineY + handleHalf,
+                handleHalf, handleHalf, handlePaint
+            )
         }
 
         private fun drawHorizontal(canvas: Canvas, fraction: Float) {
@@ -1874,24 +1893,35 @@ class FloatBallService : Service() {
             val cy = height / 2f
             val half = (height / 2f - 3f * density).coerceAtLeast(5f * density)
             val radius = half
-            canvas.drawRoundRect(left, cy - half, right, cy + half, radius, radius, trackPaint)
+            val pill = Path().apply {
+                addRoundRect(
+                    RectF(left, cy - half, right, cy + half),
+                    radius, radius, Path.Direction.CW
+                )
+            }
+            canvas.drawPath(pill, trackPaint)
             val x = (left + (right - left) * fraction).coerceIn(left, right)
             if (x > left + 0.5f) {
-                val rightRadius = if (fraction >= 1f) radius else 2.5f * density
-                val active = Path().apply {
-                    addRoundRect(
-                        RectF(left, cy - half, x, cy + half),
-                        floatArrayOf(
-                            radius, radius,
-                            rightRadius, rightRadius,
-                            rightRadius, rightRadius,
-                            radius, radius
-                        ),
-                        Path.Direction.CW
-                    )
-                }
-                canvas.drawPath(active, activePaint)
+                canvas.save()
+                canvas.clipPath(pill)
+                canvas.drawRect(left, cy - half, x, cy + half, activePaint)
+                canvas.restore()
             }
+            val lineX = x.coerceIn(left + handleHalf, right - handleHalf)
+            val dx = when {
+                lineX < left + radius -> (left + radius) - lineX
+                lineX > right - radius -> lineX - (right - radius)
+                else -> 0f
+            }
+            val heightAtX = if (dx <= 0f) radius else
+                kotlin.math.sqrt((radius * radius - dx * dx).coerceAtLeast(0f))
+            val lineHalf = (heightAtX + 2f * density * (heightAtX / radius))
+                .coerceAtMost(radius + 2f * density)
+                .coerceAtLeast(2.5f * density)
+            canvas.drawRoundRect(
+                lineX - handleHalf, cy - lineHalf, lineX + handleHalf, cy + lineHalf,
+                handleHalf, handleHalf, handlePaint
+            )
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
