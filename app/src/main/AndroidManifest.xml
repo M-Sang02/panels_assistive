@@ -218,6 +218,9 @@
             android:name=".ExpansionSettingsActivity"
             android:exported="false" />
         <activity
+            android:name=".LauncherSettingsActivity"
+            android:exported="false" />
+        <activity
             android:name=".WidgetLaunchActivity"
             android:excludeFromRecents="true"
             android:exported="false"

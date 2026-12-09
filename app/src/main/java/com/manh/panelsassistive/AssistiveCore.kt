@@ -340,6 +340,13 @@ object AppPrefs {
     private const val KEY_FLASHLIGHT_ENABLED = "flashlight_enabled"
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     private const val KEY_KEEP_SCREEN_ON_TIMEOUT = "keep_screen_on_timeout"
+    private const val KEY_LAUNCHER_COLUMNS = "launcher_columns"
+    private const val KEY_LAUNCHER_SHOW_CLOCK = "launcher_show_clock"
+    private const val KEY_LAUNCHER_SHOW_LABELS = "launcher_show_labels"
+    private const val KEY_LAUNCHER_OPEN_EFFECT = "launcher_open_effect"
+    private const val KEY_LAUNCHER_MENU_BLUR = "launcher_menu_blur"
+    private const val KEY_LAUNCHER_WIDGETS = "launcher_widgets"
+    private const val KEY_LAUNCHER_SHORTCUTS = "launcher_shortcuts"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
     private const val KEY_CLOCK_LUNAR = "clock_lunar_enabled"
@@ -552,6 +559,93 @@ object AppPrefs {
         store(context).edit()
             .putString(KEY_EXPANSION_QUICK_TOGGLES, items.joinToString(",") { it ?: "" })
             .apply()
+    }
+
+    // --- Home screen (PanelsHomeActivity / LauncherSettingsActivity) ------
+
+    /** 0 = automatic column count, otherwise 4..6 columns. */
+    fun launcherColumns(context: Context): Int =
+        store(context).getInt(KEY_LAUNCHER_COLUMNS, 0).coerceIn(0, 6)
+
+    fun setLauncherColumns(context: Context, columns: Int) {
+        store(context).edit().putInt(KEY_LAUNCHER_COLUMNS, columns.coerceIn(0, 6)).apply()
+    }
+
+    fun launcherShowClock(context: Context): Boolean =
+        store(context).getBoolean(KEY_LAUNCHER_SHOW_CLOCK, true)
+
+    fun setLauncherShowClock(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_LAUNCHER_SHOW_CLOCK, enabled).apply()
+    }
+
+    fun launcherShowLabels(context: Context): Boolean =
+        store(context).getBoolean(KEY_LAUNCHER_SHOW_LABELS, true)
+
+    fun setLauncherShowLabels(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_LAUNCHER_SHOW_LABELS, enabled).apply()
+    }
+
+    /** "none" | "fade" | "zoom" — animated before an app opens from the home screen. */
+    fun launcherOpenEffect(context: Context): String =
+        store(context).getString(KEY_LAUNCHER_OPEN_EFFECT, "fade") ?: "fade"
+
+    fun setLauncherOpenEffect(context: Context, effect: String) {
+        val valid = effect.takeIf { it in setOf("none", "fade", "zoom") } ?: "fade"
+        store(context).edit().putString(KEY_LAUNCHER_OPEN_EFFECT, valid).apply()
+    }
+
+    fun launcherMenuBlur(context: Context): Boolean =
+        store(context).getBoolean(KEY_LAUNCHER_MENU_BLUR, true)
+
+    fun setLauncherMenuBlur(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_LAUNCHER_MENU_BLUR, enabled).apply()
+    }
+
+    fun launcherWidgetIds(context: Context): List<Int> =
+        store(context).getString(KEY_LAUNCHER_WIDGETS, null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull() }
+            ?: emptyList()
+
+    fun setLauncherWidgetIds(context: Context, ids: List<Int>) {
+        store(context).edit().putString(KEY_LAUNCHER_WIDGETS, ids.joinToString(",")).apply()
+    }
+
+    fun launcherShortcuts(context: Context): List<ExpansionShortcut> {
+        val saved = store(context).getString(KEY_LAUNCHER_SHORTCUTS, null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(saved)
+            (0 until array.length()).mapNotNull { index ->
+                if (array.isNull(index)) {
+                    null
+                } else {
+                    array.getJSONObject(index).let {
+                        ExpansionShortcut(
+                            it.getString("type"),
+                            it.getString("value"),
+                            it.getString("label")
+                        )
+                    }
+                }
+            }
+        } catch (error: JSONException) {
+            Log.e("PanelsAssistive", "Unable to read launcher shortcuts", error)
+            emptyList()
+        }
+    }
+
+    fun setLauncherShortcuts(context: Context, shortcuts: List<ExpansionShortcut>) {
+        val array = JSONArray()
+        shortcuts.forEach { item ->
+            array.put(
+                JSONObject()
+                    .put("type", item.type)
+                    .put("value", item.value)
+                    .put("label", item.label)
+            )
+        }
+        store(context).edit().putString(KEY_LAUNCHER_SHORTCUTS, array.toString()).apply()
     }
 
     fun exportSettings(context: Context): String {
