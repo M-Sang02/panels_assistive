@@ -115,12 +115,17 @@ class LauncherSettingsActivity : Activity() {
             "Nền mờ khi mở menu nhấn giữ",
             AppPrefs.launcherMenuBlur(this@LauncherSettingsActivity)
         ) { AppPrefs.setLauncherMenuBlur(this@LauncherSettingsActivity, it) })
+        addView(styledSwitch(
+            "Hiệu ứng kính mờ (dock, ngăn kéo, thư mục)",
+            AppPrefs.glassBlurEnabled(this@LauncherSettingsActivity)
+        ) { AppPrefs.setGlassBlurEnabled(this@LauncherSettingsActivity, it) })
         addView(hint(
-            "Vuốt ngang để chuyển trang, vuốt sang phải từ trang đầu để mở trang tiện ích. " +
-                "Nhấn giữ ứng dụng để ghim vào dock hoặc xem thông tin."
+            "Vuốt ngang để chuyển trang, vuốt lên để mở ngăn kéo ứng dụng. Nhấn giữ ứng dụng " +
+                "để ghim vào dock, tạo thư mục hoặc xem thông tin."
         ))
         addView(hint(
-            "Nền mờ được Panels tự vẽ từ ảnh chụp màn hình nên không cần máy hỗ trợ làm mờ hệ thống."
+            "Kính mờ dùng ảnh nền đã làm mờ sẵn và tự tắt khi bật tiết kiệm pin, nên máy yếu " +
+                "vẫn mượt. Menu nhấn giữ vẫn dùng ảnh chụp màn hình, không cần máy hỗ trợ làm mờ hệ thống."
         ))
     }
 
@@ -201,7 +206,7 @@ class LauncherSettingsActivity : Activity() {
         ) {
             PanelsHomeActivity.openDefaultHomeSettings(this@LauncherSettingsActivity)
         })
-        addView(hint("Nhấn giữ một widget trên trang tiện ích để xoá; nhấn giữ lối tắt để bỏ ghim."))
+        addView(hint("Nhấn giữ widget để di chuyển, đổi kích thước hoặc xoá; nhấn giữ lối tắt để bỏ ghim."))
         addView(GlassUi.actionButton(this@LauncherSettingsActivity, "Đặt lại dock về mặc định") {
             AppPrefs.resetLauncherDock(this@LauncherSettingsActivity)
             Toast.makeText(
@@ -218,6 +223,7 @@ class LauncherSettingsActivity : Activity() {
             AppPrefs.setLauncherSearchBar(this@LauncherSettingsActivity, true)
             AppPrefs.setLauncherOpenEffect(this@LauncherSettingsActivity, "fade")
             AppPrefs.setLauncherMenuBlur(this@LauncherSettingsActivity, true)
+            AppPrefs.setGlassBlurEnabled(this@LauncherSettingsActivity, true)
             AppPrefs.resetLauncherDock(this@LauncherSettingsActivity)
             Toast.makeText(
                 this@LauncherSettingsActivity,

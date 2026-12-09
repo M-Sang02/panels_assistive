@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -21,6 +22,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +30,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -47,6 +50,7 @@ import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Panels' home screen: a real launcher layout instead of a single scrolling
@@ -70,7 +74,7 @@ class PanelsHomeActivity : Activity() {
     private var shortcutGrid: GridLayout? = null
     private var menuOverlay: FrameLayout? = null
     private var drawerOverlay: FrameLayout? = null
-    private var drawerGrid: GridLayout? = null
+    private var drawerContent: LinearLayout? = null
     private var drawerSearch: EditText? = null
     private var drawerEmpty: TextView? = null
 
@@ -91,6 +95,23 @@ class PanelsHomeActivity : Activity() {
     private var builtSignature: String? = null
     private var pendingWidgetId = -1
     private var pendingWidgetProvider: ComponentName? = null
+    private var draggingWidgetId = -1
+    private var contentInset = 0
+    private var compactHeader = false
+    private var dockPx = 148
+    private var renderedFoldersSignature: String? = null
+    private var folderOverlay: FrameLayout? = null
+    private var promptOverlay: FrameLayout? = null
+    private var drawerScroll: ScrollView? = null
+    private var drawerFastBar: LinearLayout? = null
+    private var drawerBubble: TextView? = null
+    private var drawerLetters: List<Char> = emptyList()
+    private var drawerLetterPositions: Map<Char, Int> = emptyMap()
+    private var drawerSectionViews: Map<Char, View> = emptyMap()
+    private var gestureDownX = 0f
+    private var gestureDownY = 0f
+    private var gestureDownTime = 0L
+    private var gestureTracking = false
 
     private val clockHandler = Handler(Looper.getMainLooper())
     private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
@@ -122,6 +143,8 @@ class PanelsHomeActivity : Activity() {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // Rotation recreates the activity; keep the user on the same page.
+        currentPage = savedInstanceState?.getInt(STATE_PAGE, 0) ?: 0
         widgetHost = AppWidgetHost(this, LAUNCHER_WIDGET_HOST)
         builtSignature = uiSignature()
         computeMetrics()
@@ -132,6 +155,11 @@ class PanelsHomeActivity : Activity() {
     override fun onStart() {
         super.onStart()
         runCatching { widgetHost.startListening() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_PAGE, currentPage)
     }
 
     override fun onStop() {
@@ -159,6 +187,8 @@ class PanelsHomeActivity : Activity() {
         clockHandler.removeCallbacks(clockRunnable)
         hideLauncherMenu()
         hideAppDrawer(immediate = true)
+        hideFolder()
+        hidePrompt()
     }
 
     override fun onDestroy() {
@@ -172,6 +202,14 @@ class PanelsHomeActivity : Activity() {
     }
 
     override fun onBackPressed() {
+        if (promptOverlay != null) {
+            hidePrompt()
+            return
+        }
+        if (folderOverlay != null) {
+            hideFolder()
+            return
+        }
         if (drawerOverlay != null) {
             hideAppDrawer()
             return
@@ -204,6 +242,40 @@ class PanelsHomeActivity : Activity() {
         }
     }
 
+    /** Swipe up from the lower half of an app page opens the frosted drawer. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gestureDownX = ev.rawX
+                gestureDownY = ev.rawY
+                gestureDownTime = ev.eventTime
+                gestureTracking = drawerOverlay == null &&
+                    menuOverlay == null &&
+                    folderOverlay == null &&
+                    promptOverlay == null &&
+                    currentPage != 0 &&
+                    ev.rawY > screenHeight * 0.40f
+            }
+            MotionEvent.ACTION_UP -> {
+                if (gestureTracking) {
+                    val dx = ev.rawX - gestureDownX
+                    val dy = ev.rawY - gestureDownY
+                    val duration = ev.eventTime - gestureDownTime
+                    if (duration in 40..380 &&
+                        dy < -dp(90) &&
+                        abs(dx) < dp(56) &&
+                        abs(dy) > abs(dx) * 1.6f
+                    ) {
+                        showAppDrawer(focusSearch = false)
+                    }
+                }
+                gestureTracking = false
+            }
+            MotionEvent.ACTION_CANCEL -> gestureTracking = false
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     // --- Layout -----------------------------------------------------------
 
     private fun computeMetrics() {
@@ -213,18 +285,38 @@ class PanelsHomeActivity : Activity() {
         pageWidth = metrics.widthPixels.coerceAtLeast(1)
         screenHeight = metrics.heightPixels.coerceAtLeast(1)
         val widthDp = (metrics.widthPixels / metrics.density).toInt()
+        val heightDp = (metrics.heightPixels / metrics.density).toInt()
+        // Landscape phones get a slimmer clock and dock so rows stay usable.
+        compactHeader = heightDp < 500 ||
+            (widthDp > heightDp * 1.25f && heightDp < 620)
         val prefColumns = AppPrefs.launcherColumns(this)
-        columns = if (prefColumns > 0) prefColumns else (widthDp / 92).coerceIn(4, 6)
-        headerHeight = if (AppPrefs.launcherShowClock(this)) dp(102) else dp(16)
-        bottomHeight = dockChromeHeight()
-        val available = metrics.heightPixels - statusBar - navBar - headerHeight - bottomHeight - dp(8)
-        rows = (available / dp(82)).coerceIn(3, 6)
-        cellHeight = (available / rows).coerceAtLeast(dp(78))
-    }
-
-    private fun dockChromeHeight(): Int {
+        columns = if (prefColumns > 0) {
+            prefColumns
+        } else if (widthDp >= 600) {
+            (widthDp / 88).coerceIn(5, 7)
+        } else {
+            (widthDp / 92).coerceIn(4, 6)
+        }
+        // Wide windows/tablets centre a phone-width column instead of
+        // stretching the dock, search bar and widget page edge to edge.
+        contentInset = if (widthDp >= 600) {
+            ((metrics.widthPixels - dp(560)) / 2).coerceAtLeast(0)
+        } else {
+            0
+        }
+        headerHeight = if (!AppPrefs.launcherShowClock(this)) {
+            dp(if (compactHeader) 8 else 16)
+        } else {
+            dp(if (compactHeader) 74 else 102)
+        }
+        dockPx = dp(if (compactHeader) 64 else 74)
         val search = if (AppPrefs.launcherSearchBar(this)) dp(50) else 0
-        return search + dp(12) + dp(8) + dp(74) + dp(14)
+        bottomHeight = search + dp(if (compactHeader) 8 else 12) + dp(8) + dockPx +
+            dp(if (compactHeader) 8 else 14)
+        val available = metrics.heightPixels - statusBar - navBar - headerHeight - bottomHeight - dp(8)
+        rows = (available / dp(if (compactHeader) 72 else 82))
+            .coerceIn(if (compactHeader) 2 else 3, 6)
+        cellHeight = (available / rows).coerceAtLeast(dp(if (compactHeader) 66 else 78))
     }
 
     private fun buildRoot() {
@@ -264,6 +356,26 @@ class PanelsHomeActivity : Activity() {
 
         buildWidgetPage()
 
+        // Scrims the clock area: pages (and the widget page once scrolled)
+        // slide underneath a soft fade instead of colliding with the time.
+        frame.addView(
+            View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(
+                        Color.argb(214, 4, 9, 16),
+                        Color.argb(120, 4, 9, 16),
+                        Color.argb(0, 4, 9, 16)
+                    )
+                )
+            },
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                statusBar + headerHeight + dp(28),
+                Gravity.TOP
+            )
+        )
+
         if (AppPrefs.launcherShowClock(this)) {
             frame.addView(
                 buildHeader(),
@@ -272,8 +384,8 @@ class PanelsHomeActivity : Activity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
-                    topMargin = statusBar + dp(8)
-                    marginStart = dp(22)
+                    topMargin = statusBar + dp(if (compactHeader) 2 else 8)
+                    marginStart = dp(22) + contentInset
                 }
             )
         }
@@ -297,7 +409,7 @@ class PanelsHomeActivity : Activity() {
         val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         clockView = TextView(this).apply {
             text = "00:00"
-            textSize = 46f
+            textSize = if (compactHeader) 31f else 46f
             setTextColor(GlassUi.TEXT_PRIMARY)
             setTypeface(typeface, Typeface.BOLD)
             includeFontPadding = false
@@ -307,11 +419,11 @@ class PanelsHomeActivity : Activity() {
         header.addView(clockView)
         dateView = TextView(this).apply {
             text = ""
-            textSize = 13f
+            textSize = if (compactHeader) 11.5f else 13f
             setTextColor(GlassUi.TEXT_SECONDARY)
             includeFontPadding = false
             setShadowLayer(6f, 0f, 1f, 0xB3000000.toInt())
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(if (compactHeader) 3 else 6), 0, 0)
         }
         header.addView(dateView)
         return header
@@ -329,8 +441,8 @@ class PanelsHomeActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     dp(42)
                 ).apply {
-                    marginStart = dp(16)
-                    marginEnd = dp(16)
+                    marginStart = dp(16) + contentInset
+                    marginEnd = dp(16) + contentInset
                     bottomMargin = dp(8)
                 }
             )
@@ -351,21 +463,21 @@ class PanelsHomeActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(37).toFloat()
-                setColor(Color.argb(150, 18, 26, 40))
-                setStroke(dp(1).coerceAtLeast(1), Color.argb(46, 255, 255, 255))
-            }
+            background = LiquidGlass.panel(
+                this@PanelsHomeActivity,
+                if (compactHeader) 32 else 37,
+                alpha = 0.30f
+            )
         }
         dockRow = dock
         chrome.addView(
             dock,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(74)
+                dockPx
             ).apply {
-                marginStart = dp(12)
-                marginEnd = dp(12)
+                marginStart = dp(12) + contentInset
+                marginEnd = dp(12) + contentInset
             }
         )
         return chrome
@@ -374,11 +486,7 @@ class PanelsHomeActivity : Activity() {
     private fun searchPill(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply {
-            cornerRadius = dp(21).toFloat()
-            setColor(Color.argb(150, 18, 26, 40))
-            setStroke(dp(1).coerceAtLeast(1), Color.argb(46, 255, 255, 255))
-        }
+        background = LiquidGlass.panel(this@PanelsHomeActivity, 21, alpha = 0.24f)
         setPadding(dp(14), 0, dp(14), 0)
         isClickable = true
         isFocusable = true
@@ -402,13 +510,15 @@ class PanelsHomeActivity : Activity() {
         val container = pagesContainer ?: return
         val page = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(pageWidth, screenHeight)
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
         }
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(
-                dp(14),
+                dp(14) + contentInset,
                 statusBar + headerHeight + dp(6),
-                dp(14),
+                dp(14) + contentInset,
                 navBar + bottomHeight + dp(10)
             )
         }
@@ -424,6 +534,7 @@ class PanelsHomeActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         }
         widgetArea = widgets
+        widgets.setOnDragListener { view, event -> handleWidgetDrag(view, event) }
         inner.addView(widgets)
         val shortcuts = GridLayout(this).apply {
             columnCount = columns
@@ -465,14 +576,18 @@ class PanelsHomeActivity : Activity() {
         renderShortcuts()
     }
 
-    private fun buildAppsPage(apps: List<HomeApp>): LinearLayout {
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    private fun buildAppsPage(entries: List<HomeEntry>): ScrollView {
+        val page = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(pageWidth, screenHeight)
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(
-                dp(10),
+                dp(10) + contentInset,
                 statusBar + headerHeight,
-                dp(10),
+                dp(10) + contentInset,
                 navBar + bottomHeight + dp(6)
             )
         }
@@ -480,9 +595,13 @@ class PanelsHomeActivity : Activity() {
             columnCount = columns
             useDefaultMargins = false
         }
-        apps.forEachIndexed { index, app ->
+        entries.forEachIndexed { index, entry ->
+            val cell = when (entry) {
+                is HomeEntry.App -> appCell(entry.app)
+                is HomeEntry.Folder -> folderCell(entry.folder)
+            }
             grid.addView(
-                appCell(app),
+                cell,
                 GridLayout.LayoutParams(
                     GridLayout.spec(index / columns),
                     GridLayout.spec(index % columns, 1f)
@@ -492,7 +611,7 @@ class PanelsHomeActivity : Activity() {
                 }
             )
         }
-        page.addView(
+        inner.addView(
             grid,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -500,7 +619,15 @@ class PanelsHomeActivity : Activity() {
             )
         )
         setPageLongPress(page)
+        setPageLongPress(inner)
         setPageLongPress(grid)
+        page.addView(
+            inner,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
         return page
     }
 
@@ -511,18 +638,18 @@ class PanelsHomeActivity : Activity() {
         }
     }
 
-    private fun buildAppPages(apps: List<HomeApp>) {
+    private fun buildAppPages(entries: List<HomeEntry>) {
         val container = pagesContainer ?: return
         val snapPager = pager ?: return
         while (container.childCount > 1) {
             container.removeViewAt(container.childCount - 1)
         }
         val capacity = (columns * rows).coerceAtLeast(1)
-        val pageCount = ((apps.size + capacity - 1) / capacity).coerceAtLeast(1)
+        val pageCount = ((entries.size + capacity - 1) / capacity).coerceAtLeast(1)
         for (index in 0 until pageCount) {
             val from = index * capacity
-            val to = minOf(apps.size, from + capacity)
-            container.addView(buildAppsPage(apps.subList(from, to)))
+            val to = minOf(entries.size, from + capacity)
+            container.addView(buildAppsPage(entries.subList(from, to)))
         }
         snapPager.pageCount = pageCount + 1
         buildDots(pageCount)
@@ -576,6 +703,7 @@ class PanelsHomeActivity : Activity() {
             showAppMenu(app)
             true
         }
+        LiquidGlass.pressFeedback(this)
         val iconSize = (cellHeight - dp(32)).coerceIn(dp(40), dp(56))
         addView(
             ImageView(this@PanelsHomeActivity).apply {
@@ -620,6 +748,7 @@ class PanelsHomeActivity : Activity() {
             showAppMenu(app)
             true
         }
+        LiquidGlass.pressFeedback(this)
         addView(
             ImageView(this@PanelsHomeActivity).apply {
                 setImageDrawable(app.icon)
@@ -638,6 +767,73 @@ class PanelsHomeActivity : Activity() {
                 setTextColor(GlassUi.TEXT_PRIMARY)
                 includeFontPadding = false
                 setPadding(dp(2), dp(5), dp(2), 0)
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
+    private fun folderCell(folder: LauncherFolder): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        setPadding(dp(2), dp(8), dp(2), dp(4))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { showFolder(folder) }
+        setOnLongClickListener {
+            showFolderMenu(folder)
+            true
+        }
+        LiquidGlass.pressFeedback(this)
+        val iconSize = (cellHeight - dp(32)).coerceIn(dp(40), dp(56))
+        val byComponent = cachedApps.orEmpty().associateBy { it.component.flattenToString() }
+        val previewApps = folder.apps.take(4).mapNotNull { byComponent[it] }
+        val tile = FrameLayout(this@PanelsHomeActivity).apply {
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 16, alpha = 0.30f)
+        }
+        val mini = GridLayout(this@PanelsHomeActivity).apply {
+            columnCount = 2
+            useDefaultMargins = false
+            val inset = dp(7)
+            setPadding(inset, inset, inset, inset)
+        }
+        for (index in 0 until 4) {
+            val preview = previewApps.getOrNull(index)
+            mini.addView(
+                ImageView(this@PanelsHomeActivity).apply {
+                    setImageDrawable(preview?.icon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                },
+                GridLayout.LayoutParams(
+                    GridLayout.spec(index / 2, 1f),
+                    GridLayout.spec(index % 2, 1f)
+                ).apply {
+                    width = 0
+                    height = 0
+                }
+            )
+        }
+        tile.addView(
+            mini,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        addView(tile, LinearLayout.LayoutParams(iconSize, iconSize))
+        addView(
+            TextView(this@PanelsHomeActivity).apply {
+                text = folder.name
+                textSize = 10.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER
+                setTextColor(GlassUi.TEXT_PRIMARY)
+                includeFontPadding = false
+                setShadowLayer(4f, 0f, 1f, 0xB3000000.toInt())
+                setPadding(0, dp(4), 0, 0)
             },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -690,15 +886,90 @@ class PanelsHomeActivity : Activity() {
 
     private fun renderAll(apps: List<HomeApp>) {
         val container = pagesContainer
-        if (apps !== renderedApps || container == null || container.childCount <= 1) {
-            buildAppPages(apps)
+        val folders = sanitizeFolders(apps)
+        val foldersSignature = folders.joinToString(";") {
+            "${it.id}:${it.name}:${it.apps.joinToString(",")}"
+        }
+        if (apps !== renderedApps ||
+            foldersSignature != renderedFoldersSignature ||
+            container == null ||
+            container.childCount <= 1
+        ) {
+            buildAppPages(homeEntries(apps, folders))
             renderedApps = apps
+            renderedFoldersSignature = foldersSignature
         }
         renderDock(apps)
         if (drawerOverlay != null) {
             renderDrawer(drawerSearch?.text?.toString().orEmpty())
         }
     }
+
+    private sealed class HomeEntry {
+        class App(val app: HomeApp) : HomeEntry()
+        class Folder(val folder: LauncherFolder) : HomeEntry()
+    }
+
+    private fun homeEntries(
+        apps: List<HomeApp>,
+        folders: List<LauncherFolder>
+    ): List<HomeEntry> {
+        val inFolder = HashSet<String>()
+        val folderByApp = HashMap<String, LauncherFolder>()
+        folders.forEach { folder ->
+            folder.apps.forEach { flat ->
+                inFolder.add(flat)
+                folderByApp[flat] = folder
+            }
+        }
+        val entries = ArrayList<HomeEntry>()
+        val added = HashSet<String>()
+        apps.forEach { app ->
+            val flat = app.component.flattenToString()
+            if (flat in inFolder) {
+                val folder = folderByApp[flat]
+                if (folder != null && added.add(folder.id)) {
+                    entries.add(HomeEntry.Folder(folder))
+                }
+            } else {
+                entries.add(HomeEntry.App(app))
+            }
+        }
+        return entries
+    }
+
+    /** Drops uninstalled members (and empty folders) from persisted folders. */
+    private fun sanitizeFolders(apps: List<HomeApp>): List<LauncherFolder> {
+        val saved = AppPrefs.launcherFolders(this)
+        if (saved.isEmpty()) return saved
+        val alive = apps.map { it.component.flattenToString() }.toHashSet()
+        var changed = false
+        val cleaned = saved.map { folder ->
+            val kept = folder.apps.filter { it in alive }
+            if (kept.size != folder.apps.size) changed = true
+            folder.copy(apps = kept)
+        }.filter { folder ->
+            val keep = folder.apps.isNotEmpty()
+            if (!keep) changed = true
+            keep
+        }
+        if (changed) AppPrefs.setLauncherFolders(this, cleaned)
+        return cleaned
+    }
+
+    private fun savedFolders(): List<LauncherFolder> = AppPrefs.launcherFolders(this)
+
+    private fun saveFolders(folders: List<LauncherFolder>) {
+        AppPrefs.setLauncherFolders(this, folders)
+        if (cachedApps != null) {
+            renderAll(cachedApps.orEmpty())
+        } else {
+            loadApps()
+        }
+    }
+
+    private fun folderOf(flat: String): LauncherFolder? =
+        savedFolders().firstOrNull { flat in it.apps }
 
     private fun openApp(app: HomeApp) {
         hideLauncherMenu()
@@ -764,6 +1035,21 @@ class PanelsHomeActivity : Activity() {
         } else {
             items.add(GlassDialogs.Item("dock", "Ghim vào dock", glyph = "panel-top"))
         }
+        val folder = folderOf(flat)
+        if (folder != null) {
+            items.add(
+                GlassDialogs.Item(
+                    "unfolder",
+                    "Bỏ khỏi thư mục “${folder.name}”",
+                    glyph = "circle-minus"
+                )
+            )
+        } else {
+            items.add(GlassDialogs.Item("newfolder", "Tạo thư mục", glyph = "folder-plus"))
+            if (savedFolders().isNotEmpty()) {
+                items.add(GlassDialogs.Item("addfolder", "Thêm vào thư mục", glyph = "folder"))
+            }
+        }
         items.add(GlassDialogs.Item("info", "Thông tin ứng dụng", glyph = "app-window"))
         GlassDialogs.show(
             this,
@@ -775,9 +1061,443 @@ class PanelsHomeActivity : Activity() {
                 "open" -> openApp(app)
                 "dock" -> addToDock(app)
                 "undock" -> removeFromDock(app)
+                "newfolder" -> createFolder(app)
+                "addfolder" -> addToFolder(app)
+                "unfolder" -> removeFromFolder(app)
                 "info" -> openPackageInfo(app)
             }
         }
+    }
+
+    // --- Folders ----------------------------------------------------------
+
+    private fun createFolder(app: HomeApp) {
+        promptText("Tên thư mục", "Thư mục mới") { name ->
+            val label = name.ifBlank { "Thư mục mới" }
+            val folders = savedFolders().toMutableList()
+            val existing = folderOf(app.component.flattenToString())
+            if (existing != null) {
+                toast("Ứng dụng đã ở trong thư mục “${existing.name}”")
+                return@promptText
+            }
+            folders.add(
+                LauncherFolder(
+                    id = "f" + System.currentTimeMillis(),
+                    name = label,
+                    apps = listOf(app.component.flattenToString())
+                )
+            )
+            saveFolders(folders)
+            toast("Đã tạo thư mục “$label”")
+        }
+    }
+
+    private fun addToFolder(app: HomeApp) {
+        val flat = app.component.flattenToString()
+        val folders = savedFolders()
+        if (folders.isEmpty()) return
+        val items = folders.map { folder ->
+            GlassDialogs.Item(folder.id, folder.name, caption = "${folder.apps.size} ứng dụng")
+        }
+        GlassDialogs.show(
+            this,
+            "Thêm vào thư mục",
+            items,
+            subtitle = app.label
+        ) { picked ->
+            val current = savedFolders().toMutableList()
+            val index = current.indexOfFirst { it.id == picked.id }
+            if (index < 0) return@show
+            val folder = current[index]
+            if (flat in folder.apps) {
+                toast("Ứng dụng đã ở trong thư mục này")
+                return@show
+            }
+            current[index] = folder.copy(apps = folder.apps + flat)
+            saveFolders(current)
+            toast("Đã thêm vào “${folder.name}”")
+        }
+    }
+
+    private fun removeFromFolder(app: HomeApp) {
+        val flat = app.component.flattenToString()
+        val folder = folderOf(flat) ?: return
+        val folders = savedFolders().mapNotNull { current ->
+            if (current.id != folder.id) {
+                current
+            } else {
+                val kept = current.apps.filterNot { it == flat }
+                // A folder with a single remaining app dissolves back into the grid.
+                if (kept.size < 2) null else current.copy(apps = kept)
+            }
+        }
+        saveFolders(folders)
+        hideFolder()
+        toast("Đã bỏ khỏi thư mục “${folder.name}”")
+    }
+
+    /** Adds more apps from the folder window's "+" button. */
+    private fun addAppsToFolder(folder: LauncherFolder) {
+        val present = folder.apps.toHashSet()
+        val candidates = cachedApps.orEmpty().filter {
+            it.component.flattenToString() !in present
+        }
+        if (candidates.isEmpty()) {
+            toast("Đã có mọi ứng dụng trong thư mục")
+            return
+        }
+        val items = candidates.map { app ->
+            GlassDialogs.Item(
+                id = app.component.flattenToString(),
+                label = app.label,
+                caption = app.component.packageName,
+                iconDrawable = app.icon
+            )
+        }
+        GlassDialogs.show(
+            this,
+            "Thêm vào “${folder.name}”",
+            items,
+            subtitle = "${folder.apps.size} ứng dụng trong thư mục"
+        ) { picked ->
+            val updated = savedFolders().map { current ->
+                if (current.id == folder.id && picked.id !in current.apps) {
+                    current.copy(apps = current.apps + picked.id)
+                } else {
+                    current
+                }
+            }
+            saveFolders(updated)
+            hideFolder()
+            savedFolders().firstOrNull { it.id == folder.id }?.let { showFolder(it) }
+        }
+    }
+
+    private fun showFolderMenu(folder: LauncherFolder) {
+        val items = listOf(
+            GlassDialogs.Item("open", "Mở thư mục", glyph = "folder"),
+            GlassDialogs.Item("rename", "Đổi tên thư mục", glyph = "pencil"),
+            GlassDialogs.Item("delete", "Xoá thư mục", glyph = "trash-2")
+        )
+        GlassDialogs.show(
+            this,
+            folder.name,
+            items,
+            subtitle = "${folder.apps.size} ứng dụng"
+        ) { picked ->
+            when (picked.id) {
+                "open" -> showFolder(folder)
+                "rename" -> promptText("Đổi tên thư mục", folder.name) { name ->
+                    val updated = savedFolders().map {
+                        if (it.id == folder.id) it.copy(name = name.ifBlank { folder.name }) else it
+                    }
+                    saveFolders(updated)
+                }
+                "delete" -> GlassDialogs.confirm(
+                    this,
+                    "Xoá thư mục “${folder.name}”?",
+                    "Các ứng dụng sẽ trở lại màn hình chính."
+                ) {
+                    saveFolders(savedFolders().filterNot { it.id == folder.id })
+                    hideFolder()
+                    toast("Đã xoá thư mục")
+                }
+            }
+        }
+    }
+
+    // --- Folder window ----------------------------------------------------
+
+    private fun showFolder(folder: LauncherFolder) {
+        hideLauncherMenu()
+        hideAppDrawer(immediate = true)
+        hideFolder()
+        val byComponent = cachedApps.orEmpty().associateBy { it.component.flattenToString() }
+        val items = folder.apps.mapNotNull { byComponent[it] }
+        if (items.isEmpty()) {
+            toast("Thư mục trống")
+            return
+        }
+        val overlay = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { hideFolder() }
+        }
+        val backdrop = LiquidGlass.blurredBackdrop(this, pageWidth, screenHeight)
+        if (backdrop != null) {
+            overlay.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(backdrop)
+                },
+                match()
+            )
+        }
+        overlay.addView(
+            View(this).apply {
+                setBackgroundColor(Color.argb(if (backdrop != null) 150 else 220, 5, 10, 18))
+            },
+            match()
+        )
+
+        val window = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(10))
+            isClickable = true
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 28, alpha = 0.34f)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, dp(8))
+        }
+        header.addView(
+            TextView(this).apply {
+                text = folder.name
+                textSize = 15f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(GlassUi.TEXT_PRIMARY)
+                includeFontPadding = false
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        header.addView(
+            FrameLayout(this).apply {
+                background = GlassUi.glassSurface(this@PanelsHomeActivity, 17)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "Thêm ứng dụng vào thư mục"
+                setOnClickListener { addAppsToFolder(folder) }
+                addView(
+                    LucideGlyphView(this@PanelsHomeActivity, "plus", GlassUi.ACCENT),
+                    FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER)
+                )
+            },
+            LinearLayout.LayoutParams(dp(34), dp(34))
+        )
+        window.addView(header)
+        val grid = GridLayout(this).apply {
+            columnCount = 4
+            useDefaultMargins = false
+        }
+        items.forEachIndexed { index, app ->
+            grid.addView(
+                folderAppCell(app, folder),
+                GridLayout.LayoutParams(
+                    GridLayout.spec(index / 4),
+                    GridLayout.spec(index % 4, 1f)
+                ).apply {
+                    width = 0
+                    height = dp(86)
+                }
+            )
+        }
+        val rows = (items.size + 3) / 4
+        val gridHeight = rows * dp(86)
+        val maxGrid = (screenHeight - statusBar - navBar - dp(130)).coerceAtLeast(dp(150))
+        val scroller = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(
+                grid,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    gridHeight
+                )
+            )
+        }
+        window.addView(
+            scroller,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                minOf(gridHeight, maxGrid)
+            )
+        )
+        val width = minOf(
+            pageWidth - dp(40) - contentInset * 2,
+            dp(if (contentInset > 0) 480 else 380)
+        ).coerceAtLeast(dp(240))
+        overlay.addView(
+            window,
+            FrameLayout.LayoutParams(
+                width,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        overlay.alpha = 0f
+        root.addView(overlay, match())
+        folderOverlay = overlay
+        overlay.animate().alpha(1f).setDuration(140L).start()
+        LiquidGlass.springScaleIn(window)
+    }
+
+    private fun folderAppCell(app: HomeApp, folder: LauncherFolder): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            setPadding(dp(2), dp(6), dp(2), dp(2))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                hideFolder()
+                openApp(app)
+            }
+            setOnLongClickListener {
+                showFolderAppMenu(app, folder)
+                true
+            }
+            LiquidGlass.pressFeedback(this)
+            addView(
+                ImageView(this@PanelsHomeActivity).apply {
+                    setImageDrawable(app.icon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = app.label
+                },
+                LinearLayout.LayoutParams(dp(46), dp(46))
+            )
+            addView(
+                TextView(this@PanelsHomeActivity).apply {
+                    text = app.label
+                    textSize = 10.5f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setTextColor(GlassUi.TEXT_PRIMARY)
+                    includeFontPadding = false
+                    setPadding(0, dp(4), 0, 0)
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+    private fun showFolderAppMenu(app: HomeApp, folder: LauncherFolder) {
+        val items = listOf(
+            GlassDialogs.Item("open", "Mở ứng dụng", glyph = "arrow-up-right"),
+            GlassDialogs.Item("remove", "Bỏ khỏi thư mục", glyph = "circle-minus"),
+            GlassDialogs.Item("info", "Thông tin ứng dụng", glyph = "app-window")
+        )
+        GlassDialogs.show(this, app.label, items, subtitle = folder.name) { picked ->
+            when (picked.id) {
+                "open" -> {
+                    hideFolder()
+                    openApp(app)
+                }
+                "remove" -> {
+                    hideFolder()
+                    removeFromFolder(app)
+                }
+                "info" -> openPackageInfo(app)
+            }
+        }
+    }
+
+    private fun hideFolder() {
+        val overlay = folderOverlay ?: return
+        folderOverlay = null
+        overlay.animate().alpha(0f).setDuration(110L)
+            .withEndAction { root.removeView(overlay) }
+            .start()
+    }
+
+    private fun promptText(title: String, initial: String, onAccept: (String) -> Unit) {
+        if (promptOverlay != null) return
+        val overlay = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { hidePrompt() }
+        }
+        overlay.addView(
+            View(this).apply { setBackgroundColor(Color.argb(190, 0, 0, 0)) },
+            match()
+        )
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(12))
+            isClickable = true
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 24, alpha = 0.38f)
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            includeFontPadding = false
+        })
+        val input = EditText(this).apply {
+            setText(initial)
+            setSelection(text.length)
+            textSize = 14f
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            setHintTextColor(GlassUi.TEXT_MUTED)
+            background = GlassUi.fieldBackground(this@PanelsHomeActivity, 16)
+            setPadding(dp(12), 0, dp(12), 0)
+            setSingleLine()
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+        }
+        card.addView(
+            input,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(46)
+            ).apply { topMargin = dp(10) }
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        row.addView(
+            GlassUi.actionButton(this, "Huỷ") { hidePrompt() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8)
+            }
+        )
+        row.addView(
+            GlassUi.actionButton(this, "Lưu", prominent = true) {
+                val value = input.text.toString().trim()
+                hidePrompt()
+                onAccept(value)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        card.addView(
+            row,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val width = minOf(pageWidth - dp(40) - contentInset * 2, dp(380))
+            .coerceAtLeast(dp(240))
+        overlay.addView(
+            card,
+            FrameLayout.LayoutParams(
+                width,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        overlay.alpha = 0f
+        root.addView(overlay, match())
+        promptOverlay = overlay
+        overlay.animate().alpha(1f).setDuration(120L).start()
+        input.postDelayed({
+            input.requestFocus()
+            getSystemService(InputMethodManager::class.java)
+                ?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }, 170L)
+    }
+
+    private fun hidePrompt() {
+        val overlay = promptOverlay ?: return
+        promptOverlay = null
+        getSystemService(InputMethodManager::class.java)
+            ?.hideSoftInputFromWindow(overlay.windowToken, 0)
+        overlay.animate().alpha(0f).setDuration(100L)
+            .withEndAction { root.removeView(overlay) }
+            .start()
     }
 
     // --- Dock -------------------------------------------------------------
@@ -813,6 +1533,7 @@ class PanelsHomeActivity : Activity() {
             showAppMenu(app)
             true
         }
+        LiquidGlass.pressFeedback(this)
         addView(
             ImageView(this@PanelsHomeActivity).apply {
                 setImageDrawable(app.icon)
@@ -861,13 +1582,32 @@ class PanelsHomeActivity : Activity() {
         if (drawerOverlay != null) return
         hideLauncherMenu()
         val overlay = FrameLayout(this).apply { alpha = 0f }
+        val backdrop = LiquidGlass.blurredBackdrop(this, pageWidth, screenHeight)
+        if (backdrop != null) {
+            overlay.addView(
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(backdrop)
+                },
+                match()
+            )
+        }
         overlay.addView(
-            View(this).apply { setBackgroundColor(Color.argb(247, 9, 15, 24)) },
+            View(this).apply {
+                setBackgroundColor(
+                    Color.argb(if (backdrop != null) 168 else 247, 9, 15, 24)
+                )
+            },
             match()
         )
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), statusBar + dp(12), dp(14), navBar + dp(10))
+            setPadding(
+                dp(14) + contentInset,
+                statusBar + dp(12),
+                dp(14) + contentInset + dp(18),
+                navBar + dp(10)
+            )
         }
         overlay.addView(column, match())
 
@@ -916,12 +1656,10 @@ class PanelsHomeActivity : Activity() {
         column.addView(drawerEmpty)
 
         val scroller = ScrollView(this)
-        drawerGrid = GridLayout(this).apply {
-            columnCount = DRAWER_COLUMNS
-            useDefaultMargins = false
-        }
+        drawerScroll = scroller
+        drawerContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroller.addView(
-            drawerGrid,
+            drawerContent,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -934,8 +1672,43 @@ class PanelsHomeActivity : Activity() {
             }
         )
 
+        // iOS-style alphabet rail; only shown when the drawer has enough apps.
+        val fastBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        drawerFastBar = fastBar
+        overlay.addView(
+            fastBar,
+            FrameLayout.LayoutParams(
+                dp(26),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.END or Gravity.CENTER_VERTICAL
+            ).apply {
+                topMargin = statusBar + dp(92)
+                bottomMargin = navBar + dp(16)
+                marginEnd = dp(6)
+            }
+        )
+        val bubble = TextView(this).apply {
+            textSize = 30f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(GlassUi.TEXT_PRIMARY)
+            gravity = Gravity.CENTER
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 24, alpha = 0.45f)
+            visibility = View.GONE
+        }
+        drawerBubble = bubble
+        overlay.addView(
+            bubble,
+            FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER)
+        )
+
         root.addView(overlay, match())
         drawerOverlay = overlay
+        column.translationY = dp(46).toFloat()
+        LiquidGlass.springFromTranslation(column, dp(46).toFloat())
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -957,9 +1730,15 @@ class PanelsHomeActivity : Activity() {
     private fun hideAppDrawer(immediate: Boolean = false) {
         val overlay = drawerOverlay ?: return
         drawerOverlay = null
-        drawerGrid = null
+        drawerContent = null
         drawerSearch = null
         drawerEmpty = null
+        drawerScroll = null
+        drawerFastBar = null
+        drawerBubble = null
+        drawerLetters = emptyList()
+        drawerLetterPositions = emptyMap()
+        drawerSectionViews = emptyMap()
         val imm = getSystemService(InputMethodManager::class.java)
         imm?.hideSoftInputFromWindow(overlay.windowToken, 0)
         if (immediate) {
@@ -972,23 +1751,152 @@ class PanelsHomeActivity : Activity() {
     }
 
     private fun renderDrawer(query: String) {
-        val grid = drawerGrid ?: return
-        grid.removeAllViews()
+        val content = drawerContent ?: return
+        content.removeAllViews()
         val apps = cachedApps.orEmpty().filter {
             query.isBlank() || it.label.contains(query, ignoreCase = true)
         }
         drawerEmpty?.visibility = if (apps.isEmpty()) View.VISIBLE else View.GONE
-        apps.forEachIndexed { index, app ->
-            grid.addView(
-                drawerCell(app),
-                GridLayout.LayoutParams(
-                    GridLayout.spec(index / DRAWER_COLUMNS),
-                    GridLayout.spec(index % DRAWER_COLUMNS, 1f)
-                ).apply {
-                    width = 0
-                    height = dp(84)
-                }
+        val sections = LinkedHashMap<Char, MutableList<HomeApp>>()
+        apps.forEach { app ->
+            sections.getOrPut(letterOf(app.label)) { ArrayList() }.add(app)
+        }
+        val sectionViews = LinkedHashMap<Char, View>()
+        sections.forEach { (letter, sectionApps) ->
+            val header = TextView(this).apply {
+                text = letter.toString()
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(GlassUi.TEXT_SECONDARY)
+                includeFontPadding = false
+                setPadding(dp(6), dp(10), 0, dp(4))
+            }
+            content.addView(header)
+            sectionViews[letter] = header
+            val grid = GridLayout(this).apply {
+                columnCount = DRAWER_COLUMNS
+                useDefaultMargins = false
+            }
+            sectionApps.forEachIndexed { cellIndex, app ->
+                grid.addView(
+                    drawerCell(app),
+                    GridLayout.LayoutParams(
+                        GridLayout.spec(cellIndex / DRAWER_COLUMNS),
+                        GridLayout.spec(cellIndex % DRAWER_COLUMNS, 1f)
+                    ).apply {
+                        width = 0
+                        height = dp(84)
+                    }
+                )
+            }
+            content.addView(
+                grid,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             )
+        }
+        drawerSectionViews = sectionViews
+        drawerLetterPositions = LinkedHashMap<Char, Int>().apply {
+            sections.keys.forEachIndexed { index, letter -> put(letter, index) }
+        }
+        drawerLetters = sections.keys.toList()
+        renderFastBar()
+    }
+
+    private fun letterOf(label: String): Char {
+        val first = label.trim().firstOrNull()?.uppercaseChar() ?: '#'
+        return if (first in 'A'..'Z') first else '#'
+    }
+
+    private fun renderFastBar() {
+        val bar = drawerFastBar ?: return
+        bar.removeAllViews()
+        bar.visibility = if (drawerLetters.size >= 6) View.VISIBLE else View.GONE
+        bar.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN,
+                MotionEvent.ACTION_MOVE -> {
+                    selectDrawerLetter(view, event.y)
+                    true
+                }
+                MotionEvent.ACTION_UP,
+                MotionEvent.ACTION_CANCEL -> {
+                    view.postDelayed({ drawerBubble?.visibility = View.GONE }, 350L)
+                    true
+                }
+                else -> false
+            }
+        }
+        val letters = ('A'..'Z').toList() + '#'
+        bar.addView(
+            TextView(this).apply {
+                text = "•"
+                textSize = 9f
+                gravity = Gravity.CENTER
+                setTextColor(GlassUi.TEXT_MUTED)
+                includeFontPadding = false
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(14)
+            )
+        )
+        letters.forEach { letter ->
+            val active = letter in drawerLetterPositions
+            bar.addView(
+                TextView(this).apply {
+                    text = letter.toString()
+                    textSize = 9f
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    setTextColor(if (active) GlassUi.ACCENT else GlassUi.TEXT_MUTED)
+                    isClickable = true
+                    setOnClickListener {
+                        scrollToDrawerLetter(letter)
+                        drawerBubble?.visibility = View.VISIBLE
+                        drawerBubble?.text = letter.toString()
+                        bar.postDelayed({ drawerBubble?.visibility = View.GONE }, 650L)
+                    }
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
+        }
+    }
+
+    private fun selectDrawerLetter(bar: View, y: Float) {
+        val height = bar.height.coerceAtLeast(1)
+        val total = 27
+        val index = ((y / height) * total).toInt().coerceIn(0, total - 1)
+        val letters = ('A'..'Z').toList() + '#'
+        val letter = letters[index]
+        val bubble = drawerBubble ?: return
+        bubble.text = letter.toString()
+        bubble.visibility = View.VISIBLE
+        scrollToDrawerLetter(letter)
+    }
+
+    private fun scrollToDrawerLetter(letter: Char) {
+        val letters = drawerLetters
+        if (letters.isEmpty()) return
+        // Missing letters fall forward to the next section, like iOS. Sections
+        // keep app order, so '#' may sit before 'A' instead of after 'Z'.
+        val exact = letters.indexOf(letter)
+        val next = if (exact >= 0) exact else letters.indexOfFirst { it > letter }
+        val section = when {
+            exact >= 0 -> exact
+            next >= 0 -> next
+            else -> letters.lastIndex
+        }
+        val anchor = drawerSectionViews[letters[section]] ?: return
+        val scroller = drawerScroll ?: return
+        scroller.post {
+            scroller.smoothScrollTo(0, (anchor.top - dp(6)).coerceAtLeast(0))
         }
     }
 
@@ -1020,21 +1928,181 @@ class PanelsHomeActivity : Activity() {
         updateWidgetEmptyState()
     }
 
-    private fun widgetContainer(widgetId: Int, view: View): FrameLayout =
-        FrameLayout(this).apply {
-            setPadding(0, 0, 0, dp(8))
-            addView(
-                view,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
+    private fun widgetContainer(widgetId: Int, view: View): FrameLayout {
+        val token = AppPrefs.launcherWidgetSizes(this)[widgetId] ?: "22"
+        val halfWidth = token.getOrNull(0) == '1'
+        val heightMode = token.getOrNull(1) ?: '2'
+        val card = FrameLayout(this).apply {
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 22, alpha = 0.22f)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnLongClickListener {
-                confirmRemoveWidget(widgetId)
+                showWidgetMenu(widgetId)
                 true
             }
         }
+        // Widgets often swallow their own long-click (config, etc.); keep the
+        // launcher's manage menu reachable from the hosted view as well.
+        view.setOnLongClickListener {
+            showWidgetMenu(widgetId)
+            true
+        }
+        card.addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                if (heightMode == '2') {
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                } else {
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                }
+            )
+        )
+        val innerWidth = (pageWidth - 2 * (dp(14) + contentInset)).coerceAtLeast(dp(200))
+        val widthPx = if (halfWidth) {
+            (innerWidth - dp(10)) / 2
+        } else {
+            LinearLayout.LayoutParams.MATCH_PARENT
+        }
+        val heightPx = when (heightMode) {
+            '1' -> dp(130)
+            '3' -> dp(250)
+            else -> ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        card.layoutParams = LinearLayout.LayoutParams(widthPx, heightPx).apply {
+            bottomMargin = dp(10)
+        }
+        return card
+    }
+
+    private fun showWidgetMenu(widgetId: Int) {
+        val ids = AppPrefs.launcherWidgetIds(this)
+        val index = ids.indexOf(widgetId)
+        val items = ArrayList<GlassDialogs.Item>()
+        if (index > 0) {
+            items.add(GlassDialogs.Item("up", "Di chuyển lên", glyph = "chevron-up"))
+        }
+        if (index >= 0 && index < ids.lastIndex) {
+            items.add(GlassDialogs.Item("down", "Di chuyển xuống", glyph = "chevron-down"))
+        }
+        if (index >= 0 && ids.size > 1) {
+            items.add(GlassDialogs.Item("drag", "Di chuyển (kéo thả)", glyph = "move"))
+        }
+        items.add(GlassDialogs.Item("size", "Chỉnh kích thước", glyph = "scaling"))
+        items.add(GlassDialogs.Item("remove", "Xoá widget", glyph = "trash-2"))
+        GlassDialogs.show(
+            this,
+            "Widget",
+            items,
+            subtitle = "Nhấn giữ để quản lý"
+        ) { picked ->
+            when (picked.id) {
+                "up" -> moveWidget(index, -1)
+                "down" -> moveWidget(index, 1)
+                "drag" -> startWidgetDrag(widgetId)
+                "size" -> showWidgetSizes(widgetId)
+                "remove" -> confirmRemoveWidget(widgetId)
+            }
+        }
+    }
+
+    private fun showWidgetSizes(widgetId: Int) {
+        val current = AppPrefs.launcherWidgetSizes(this)[widgetId] ?: "22"
+        val options = listOf(
+            "11" to "Nhỏ · nửa chiều rộng",
+            "12" to "Vừa · nửa chiều rộng",
+            "13" to "Cao · nửa chiều rộng",
+            "21" to "Nhỏ · toàn chiều rộng",
+            "22" to "Vừa · toàn chiều rộng",
+            "23" to "Cao · toàn chiều rộng"
+        )
+        val items = options.map { (token, label) ->
+            GlassDialogs.Item(token, label, selected = token == current)
+        }
+        GlassDialogs.show(
+            this,
+            "Kích thước widget",
+            items,
+            subtitle = "Áp dụng cho widget này"
+        ) { picked ->
+            val sizes = AppPrefs.launcherWidgetSizes(this).toMutableMap()
+            sizes[widgetId] = picked.id
+            AppPrefs.setLauncherWidgetSizes(this, sizes)
+            restoreWidgets()
+            toast("Đã đổi kích thước widget")
+        }
+    }
+
+    private fun moveWidget(index: Int, delta: Int) {
+        val ids = AppPrefs.launcherWidgetIds(this).toMutableList()
+        val target = index + delta
+        if (index < 0 || index !in ids.indices || target !in ids.indices) return
+        val moved = ids.removeAt(index)
+        ids.add(target, moved)
+        AppPrefs.setLauncherWidgetIds(this, ids)
+        restoreWidgets()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startWidgetDrag(widgetId: Int) {
+        val area = widgetArea ?: return
+        val index = AppPrefs.launcherWidgetIds(this).indexOf(widgetId)
+        val card = area.getChildAt(index) ?: return
+        toast("Kéo widget đến vị trí mới")
+        // Let the manage sheet finish dismissing before the drag starts.
+        card.postDelayed({
+            val clip = ClipData.newPlainText("panels_widget", widgetId.toString())
+            val shadow = View.DragShadowBuilder(card)
+            draggingWidgetId = widgetId
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                card.startDragAndDrop(clip, shadow, null, 0)
+            } else {
+                card.startDrag(clip, shadow, null, 0)
+            }
+        }, 120L)
+    }
+
+    /** Accepts a dragged widget and reorders the saved list around the drop point. */
+    private fun handleWidgetDrag(view: View, event: DragEvent): Boolean {
+        when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED,
+            DragEvent.ACTION_DRAG_ENTERED,
+            DragEvent.ACTION_DRAG_LOCATION,
+            DragEvent.ACTION_DRAG_EXITED -> return true
+            DragEvent.ACTION_DROP -> {
+                val id = draggingWidgetId
+                draggingWidgetId = -1
+                val area = view as? ViewGroup
+                if (id >= 0 && area != null && area.childCount > 0) {
+                    val ids = AppPrefs.launcherWidgetIds(this).toMutableList()
+                    val from = ids.indexOf(id)
+                    if (from >= 0) {
+                        var slot = 0
+                        for (index in 0 until area.childCount) {
+                            val child = area.getChildAt(index)
+                            if (event.y > child.top + child.height / 2f) slot = index + 1
+                        }
+                        if (slot != from) {
+                            ids.removeAt(from)
+                            ids.add(
+                                (if (slot > from) slot - 1 else slot)
+                                    .coerceIn(0, ids.size),
+                                id
+                            )
+                            AppPrefs.setLauncherWidgetIds(this, ids)
+                            restoreWidgets()
+                            toast("Đã di chuyển widget")
+                        }
+                    }
+                }
+                return true
+            }
+            DragEvent.ACTION_DRAG_ENDED -> {
+                draggingWidgetId = -1
+                return true
+            }
+            else -> return false
+        }
+    }
 
     private fun confirmRemoveWidget(widgetId: Int) {
         GlassDialogs.confirm(
@@ -1047,6 +2115,10 @@ class PanelsHomeActivity : Activity() {
                 this,
                 AppPrefs.launcherWidgetIds(this).filter { it != widgetId }
             )
+            val sizes = AppPrefs.launcherWidgetSizes(this).toMutableMap()
+            if (sizes.remove(widgetId) != null) {
+                AppPrefs.setLauncherWidgetSizes(this, sizes)
+            }
             restoreWidgets()
             toast("Đã xoá widget")
         }
@@ -1311,11 +2383,7 @@ class PanelsHomeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(10), dp(8), dp(8))
             isClickable = true
-            background = GradientDrawable().apply {
-                cornerRadius = dp(24).toFloat()
-                setColor(Color.argb(238, 13, 18, 28))
-                setStroke(dp(1).coerceAtLeast(1), Color.argb(46, 235, 244, 255))
-            }
+            background = LiquidGlass.panel(this@PanelsHomeActivity, 24, alpha = 0.46f)
         }
         buildMenuSheet(sheet)
         overlay.addView(
@@ -1325,7 +2393,12 @@ class PanelsHomeActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 gravity = Gravity.BOTTOM
-                setMargins(dp(10), 0, dp(10), navBar + dp(12))
+                setMargins(
+                    dp(10) + contentInset,
+                    0,
+                    dp(10) + contentInset,
+                    navBar + dp(12)
+                )
             }
         )
         overlay.alpha = 0f
@@ -1486,7 +2559,8 @@ class PanelsHomeActivity : Activity() {
 
     private fun uiSignature(): String =
         "${AppPrefs.launcherColumns(this)}|${AppPrefs.launcherShowClock(this)}|" +
-            "${AppPrefs.launcherShowLabels(this)}|${AppPrefs.launcherSearchBar(this)}"
+            "${AppPrefs.launcherShowLabels(this)}|${AppPrefs.launcherSearchBar(this)}|" +
+            AppPrefs.glassBlurEnabled(this)
 
     private fun systemBarHeight(resource: String): Int {
         val id = resources.getIdentifier(resource, "dimen", "android")
@@ -1580,6 +2654,7 @@ class PanelsHomeActivity : Activity() {
         private const val REQUEST_BIND_WIDGET = 611
         private const val DOCK_SLOTS = 4
         private const val DRAWER_COLUMNS = 5
+        private const val STATE_PAGE = "launcher_page"
 
         /** Opens the ROM's default-home picker, degrading to app settings. */
         fun openDefaultHomeSettings(context: Context) {

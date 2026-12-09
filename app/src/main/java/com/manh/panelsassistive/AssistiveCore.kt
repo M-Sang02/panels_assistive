@@ -100,6 +100,13 @@ data class ExpansionShortcut(
     val label: String
 )
 
+/** A home-screen folder holding flat component names in display order. */
+data class LauncherFolder(
+    val id: String,
+    val name: String,
+    val apps: List<String>
+)
+
 /** One chip of the ringer bar; disabled chips stay listed but are not drawn. */
 data class RingerModeChoice(
     val key: String,
@@ -349,6 +356,9 @@ object AppPrefs {
     private const val KEY_LAUNCHER_SHORTCUTS = "launcher_shortcuts"
     private const val KEY_LAUNCHER_DOCK = "launcher_dock"
     private const val KEY_LAUNCHER_SEARCH_BAR = "launcher_search_bar"
+    private const val KEY_LAUNCHER_WIDGET_SIZES = "launcher_widget_sizes"
+    private const val KEY_LAUNCHER_FOLDERS = "launcher_folders"
+    private const val KEY_GLASS_BLUR = "glass_blur"
     private const val KEY_PENDING_OVERLAY_ENABLE = "pending_overlay_enable"
     private const val KEY_BLACKLIST = "blacklist_apps"
     private const val KEY_CLOCK_LUNAR = "clock_lunar_enabled"
@@ -669,6 +679,76 @@ object AppPrefs {
             )
         }
         store(context).edit().putString(KEY_LAUNCHER_SHORTCUTS, array.toString()).apply()
+    }
+
+    /** Frosted-glass surfaces on the home screen; battery saver wins at draw time. */
+    fun glassBlurEnabled(context: Context): Boolean =
+        store(context).getBoolean(KEY_GLASS_BLUR, true)
+
+    fun setGlassBlurEnabled(context: Context, enabled: Boolean) {
+        store(context).edit().putBoolean(KEY_GLASS_BLUR, enabled).apply()
+    }
+
+    /**
+     * Per-widget size token: first char = width (1 half, 2 full),
+     * second char = height (1 compact, 2 wrap, 3 tall).
+     */
+    fun launcherWidgetSizes(context: Context): Map<Int, String> {
+        val saved = store(context).getString(KEY_LAUNCHER_WIDGET_SIZES, null)
+            ?: return emptyMap()
+        val result = LinkedHashMap<Int, String>()
+        saved.split('|').forEach { entry ->
+            val id = entry.substringBefore(':', "").toIntOrNull() ?: return@forEach
+            val token = entry.substringAfter(':', "")
+            if (token.length == 2) result[id] = token
+        }
+        return result
+    }
+
+    fun setLauncherWidgetSizes(context: Context, sizes: Map<Int, String>) {
+        store(context).edit().putString(
+            KEY_LAUNCHER_WIDGET_SIZES,
+            sizes.entries.joinToString("|") { "${it.key}:${it.value}" }
+        ).apply()
+    }
+
+    fun launcherFolders(context: Context): List<LauncherFolder> {
+        val saved = store(context).getString(KEY_LAUNCHER_FOLDERS, null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(saved)
+            (0 until array.length()).mapNotNull { index ->
+                if (array.isNull(index)) return@mapNotNull null
+                val item = array.getJSONObject(index)
+                val encodedApps = item.optJSONArray("apps") ?: JSONArray()
+                val apps = (0 until encodedApps.length()).mapNotNull { appIndex ->
+                    encodedApps.optString(appIndex).takeIf { it.isNotBlank() }
+                }
+                LauncherFolder(
+                    item.getString("id"),
+                    item.getString("name"),
+                    apps
+                )
+            }
+        } catch (error: JSONException) {
+            Log.e("PanelsAssistive", "Unable to read launcher folders", error)
+            emptyList()
+        }
+    }
+
+    fun setLauncherFolders(context: Context, folders: List<LauncherFolder>) {
+        val array = JSONArray()
+        folders.forEach { folder ->
+            val apps = JSONArray()
+            folder.apps.forEach { apps.put(it) }
+            array.put(
+                JSONObject()
+                    .put("id", folder.id)
+                    .put("name", folder.name)
+                    .put("apps", apps)
+            )
+        }
+        store(context).edit().putString(KEY_LAUNCHER_FOLDERS, array.toString()).apply()
     }
 
     fun exportSettings(context: Context): String {

@@ -36,4 +36,6 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.0.0")
     // Reads the EXIF rotation of photos picked for the image widget (API 23+).
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // Spring physics for the home screen's press/folder transitions (tiny).
+    implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
 }
