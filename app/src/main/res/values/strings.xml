@@ -243,6 +243,7 @@
     <string name="ring_volume">Ring</string>
     <string name="add_shortcut">Add shortcut</string>
     <string name="brightness_permission_required">Allow Panels Assistive to change system brightness in Android settings.</string>
+    <string name="quick_toggle_needs_shizuku">The quick toggle needs Shizuku. Opening system settings.</string>
     <string name="grant_brightness_permission">Allow brightness access</string>
     <string name="brightness_update_failed">Could not update screen brightness.</string>
     <string name="flashlight_unavailable">The flashlight is unavailable on this device.</string>

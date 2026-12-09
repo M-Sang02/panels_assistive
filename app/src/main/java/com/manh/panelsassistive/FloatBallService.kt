@@ -1607,7 +1607,6 @@ class FloatBallService : Service() {
             textSize = 14f
             setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER
             includeFontPadding = false
         }
         val header = LinearLayout(this).apply {
@@ -1616,42 +1615,238 @@ class FloatBallService : Service() {
             addView(PopupIconView(this@FloatBallService, PopupIcon.BRIGHTNESS).apply {
                 setIconColor(Color.WHITE)
             }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            addView(TextView(this@FloatBallService).apply {
+                text = "Độ sáng"
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) })
+            addView(valueLabel, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(8) })
+        }
+        var autoOn = isAutoBrightness()
+        var darkOn = isNightMode()
+        var nightOn = isNightLight()
+        val autoOption = BrightnessOption("Tự động sáng", "sun", autoOn).apply {
+            root.setOnClickListener {
+                val next = !autoOn
+                if (setAutoBrightness(next)) {
+                    autoOn = next
+                    setOn(next)
+                }
+            }
+        }
+        val darkOption = BrightnessOption("Giao diện tối", "contrast", darkOn).apply {
+            root.setOnClickListener {
+                val next = !darkOn
+                if (setSystemNightMode(next)) {
+                    darkOn = next
+                    setOn(next)
+                }
+            }
+        }
+        val nightOption = BrightnessOption("Ánh sáng đêm", "moon", nightOn).apply {
+            root.setOnClickListener {
+                val next = !nightOn
+                if (setNightLight(next)) {
+                    nightOn = next
+                    setOn(next)
+                }
+            }
+        }
+        val optionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(autoOption.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(darkOption.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(nightOption.root, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12), dp(16), dp(12), dp(16))
-            addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(26)))
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+            addView(header, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)
+            ))
             addView(VerticalBrightnessTrackView(
-                this@FloatBallService, 255, current, onValueChanged = {
+                this@FloatBallService, 255, current,
+                onValueChanged = {
                     updateBrightness(it)
                     valueLabel.text = "${it * 100 / 255}%"
-                }
-            ), LinearLayout.LayoutParams(dp(48), dp(240)).apply { topMargin = dp(8) })
-            addView(valueLabel, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) })
+                },
+                onFinished = {
+                    autoOn = isAutoBrightness()
+                    autoOption.setOn(autoOn)
+                },
+                insideGlyph = "sun"
+            ), LinearLayout.LayoutParams(dp(92), dp(210)).apply { topMargin = dp(10) })
+            addView(optionsRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) })
         }
         showOverlayPanel(
             panel,
-            dp(104),
-            dp(356),
+            dp(252),
+            dp(382),
             windowBackground = sharedPanelBackground(),
             surface = OverlaySurface.BRIGHTNESS,
             cornerDp = AppPrefs.sharedPanelCorner(this)
         )
     }
 
+    /** One of the three round switches under the brightness pill. */
+    private inner class BrightnessOption(
+        label: String,
+        iconName: String,
+        on: Boolean
+    ) {
+        val root: LinearLayout
+        private val tile = FrameLayout(this@FloatBallService)
+        private val icon = LucideGlyphView(this@FloatBallService, iconName)
+        private val status = TextView(this@FloatBallService)
+
+        init {
+            tile.addView(icon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            val title = TextView(this@FloatBallService).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(dp(2), dp(6), dp(2), 0)
+            }
+            status.apply {
+                textSize = 10f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                setPadding(0, dp(2), 0, 0)
+            }
+            root = LinearLayout(this@FloatBallService).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(tile, LinearLayout.LayoutParams(dp(52), dp(52)))
+                addView(title)
+                addView(status)
+            }
+            setOn(on)
+        }
+
+        fun setOn(on: Boolean) {
+            tile.background = GradientDrawable().apply {
+                cornerRadius = dp(17).toFloat()
+                setColor(if (on) GlassUi.ACCENT else Color.argb(48, 235, 240, 250))
+            }
+            icon.setIconColor(if (on) Color.argb(235, 22, 22, 24) else Color.WHITE)
+            status.text = if (on) "Bật" else "Tắt"
+            status.setTextColor(if (on) GlassUi.ACCENT else Color.argb(150, 220, 228, 238))
+        }
+    }
+
+    private fun isAutoBrightness(): Boolean = try {
+        Settings.System.getInt(
+            contentResolver,
+            Settings.System.SCREEN_BRIGHTNESS_MODE
+        ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    } catch (_: Exception) { false }
+
+    private fun setAutoBrightness(enable: Boolean): Boolean {
+        if (!Settings.System.canWrite(this)) {
+            promptBrightnessPermission()
+            return false
+        }
+        return try {
+            Settings.System.putInt(
+                contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                if (enable) {
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                } else {
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                }
+            )
+        } catch (_: Exception) { false }
+    }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun isNightLight(): Boolean = try {
+        Settings.Secure.getInt(contentResolver, "night_display_activated") == 1
+    } catch (_: Exception) { false }
+
+    /** System-wide dark theme and Night Light need shell access (Shizuku). */
+    private fun setSystemNightMode(enable: Boolean): Boolean {
+        if (!FloatingApps.shizukuReady()) {
+            Toast.makeText(this, R.string.quick_toggle_needs_shizuku, Toast.LENGTH_SHORT).show()
+            openSystemPage(Settings.ACTION_DISPLAY_SETTINGS)
+            return false
+        }
+        FloatingApps.shizukuShell("cmd uimode night " + if (enable) "yes" else "no")
+        return true
+    }
+
+    private fun setNightLight(enable: Boolean): Boolean {
+        if (!FloatingApps.shizukuReady()) {
+            Toast.makeText(this, R.string.quick_toggle_needs_shizuku, Toast.LENGTH_SHORT).show()
+            openSystemPage("android.settings.NIGHT_DISPLAY_SETTINGS")
+            return false
+        }
+        FloatingApps.shizukuShell(
+            "settings put secure night_display_activated " + if (enable) 1 else 0
+        )
+        return true
+    }
+
+    private fun openSystemPage(action: String) {
+        try {
+            val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            startActivity(
+                Intent(Settings.ACTION_DISPLAY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Rounded two-tone pill: translucent accent above the thumb and a solid
+     * accent below it, with an optional glyph inside the filled part.
+     */
     private inner class VerticalBrightnessTrackView(
         context: Context,
         private val maximum: Int,
         initialProgress: Int,
         private val onValueChanged: (Int) -> Unit,
-        private val onFinished: ((Int) -> Unit)? = null
+        private val onFinished: ((Int) -> Unit)? = null,
+        insideGlyph: String? = null
     ) : View(context) {
         private val density = resources.displayMetrics.density
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(78, 235, 244, 255) }
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = GlassUi.withAlpha(GlassUi.SLIDER_COLOR, 0.26f)
+        }
         private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassUi.SLIDER_COLOR }
+        private val glyphText = insideGlyph?.let { LucideGlyphs.glyph(context, it) }.orEmpty()
+        private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = LucideGlyphs.typeface(context)
+            textAlign = Paint.Align.CENTER
+            color = Color.argb(200, 24, 24, 27)
+            style = Paint.Style.FILL
+        }
         private var value = initialProgress.coerceIn(0, maximum)
         private var tracking = false
         private var changed = false
@@ -1659,13 +1854,45 @@ class FloatBallService : Service() {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val cx = width / 2f
-            val top = 12f * density
-            val bottom = height - 12f * density
+            val top = 6f * density
+            val bottom = height - 6f * density
+            if (bottom <= top) return
+            val half = (width / 2f - 3f * density).coerceAtLeast(5f * density)
+            val radius = half
             val fraction = value.toFloat() / maximum
-            val y = bottom - (bottom - top) * fraction
-            val radius = 5.5f * density
-            canvas.drawRoundRect(cx - radius, top, cx + radius, bottom, radius, radius, trackPaint)
-            canvas.drawRoundRect(cx - radius, y, cx + radius, bottom, radius, radius, activePaint)
+            val y = (bottom - (bottom - top) * fraction).coerceIn(top, bottom)
+            canvas.drawRoundRect(
+                cx - half, top, cx + half, bottom, radius, radius, trackPaint
+            )
+            if (y < bottom - 0.5f) {
+                val topRadius = if (fraction >= 1f) radius else 2.5f * density
+                val active = Path().apply {
+                    addRoundRect(
+                        RectF(cx - half, y, cx + half, bottom),
+                        floatArrayOf(
+                            topRadius, topRadius,
+                            topRadius, topRadius,
+                            radius, radius,
+                            radius, radius
+                        ),
+                        Path.Direction.CW
+                    )
+                }
+                canvas.drawPath(active, activePaint)
+                canvas.drawRoundRect(
+                    cx - half - 2f * density, y - 1.3f * density,
+                    cx + half + 2f * density, y + 1.3f * density,
+                    1.3f * density, 1.3f * density, trackPaint
+                )
+            }
+            if (glyphText.isNotEmpty()) {
+                val iconSize = minOf(half * 1.05f, 22f * density)
+                glyphPaint.textSize = iconSize * 1.2f
+                val centerY = ((y + bottom) / 2f).coerceAtMost(bottom - iconSize * 0.6f)
+                val metrics = glyphPaint.fontMetrics
+                val baseline = centerY - (metrics.ascent + metrics.descent) / 2f
+                canvas.drawText(glyphText, cx, baseline, glyphPaint)
+            }
         }
         override fun onTouchEvent(event: MotionEvent): Boolean {
             when (event.actionMasked) {
@@ -1684,8 +1911,8 @@ class FloatBallService : Service() {
         }
         override fun performClick(): Boolean { super.performClick(); return true }
         private fun updateValue(y: Float) {
-            val top = 12f * density
-            val bottom = (height - 12f * density).coerceAtLeast(top + 1f)
+            val top = 6f * density
+            val bottom = (height - 6f * density).coerceAtLeast(top + 1f)
             val next = (((bottom - y) / (bottom - top)).coerceIn(0f, 1f) * maximum).toInt()
             if (next != value) { value = next; changed = true; invalidate(); onValueChanged(value) }
         }
@@ -1767,23 +1994,26 @@ class FloatBallService : Service() {
         setStroke(dp(1), Color.argb(55, 220, 235, 250))
     }
 
+    private fun promptBrightnessPermission() {
+        if (brightnessPermissionPrompted) return
+        brightnessPermissionPrompted = true
+        showOverlayDialog(AlertDialog.Builder(this)
+            .setMessage(R.string.brightness_permission_required)
+            .setPositiveButton(R.string.grant_brightness_permission) { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                        .setData(Uri.parse("package:$packageName"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to open brightness permission settings", error)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null))
+    }
+
     private fun updateBrightness(progress: Int) {
         if (!Settings.System.canWrite(this)) {
-            if (!brightnessPermissionPrompted) {
-                brightnessPermissionPrompted = true
-                showOverlayDialog(AlertDialog.Builder(this)
-                    .setMessage(R.string.brightness_permission_required)
-                    .setPositiveButton(R.string.grant_brightness_permission) { _, _ ->
-                        try {
-                            startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)
-                                .setData(Uri.parse("package:$packageName"))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        } catch (error: Exception) {
-                            Log.e(TAG, "Unable to open brightness permission settings", error)
-                        }
-                    }
-                    .setNegativeButton(android.R.string.cancel, null))
-            }
+            promptBrightnessPermission()
             return
         }
         brightnessPermissionPrompted = false

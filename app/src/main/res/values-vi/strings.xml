@@ -241,6 +241,7 @@
     <string name="ring_volume">Chuông</string>
     <string name="add_shortcut">Thêm lối tắt</string>
     <string name="brightness_permission_required">Cho phép Panels Assistive thay đổi độ sáng hệ thống trong Cài đặt Android.</string>
+    <string name="quick_toggle_needs_shizuku">Chuyển nhanh cần Shizuku. Đang mở cài đặt hệ thống.</string>
     <string name="grant_brightness_permission">Cấp quyền chỉnh độ sáng</string>
     <string name="brightness_update_failed">Không thể cập nhật độ sáng màn hình.</string>
     <string name="flashlight_unavailable">Thiết bị không có đèn pin khả dụng.</string>
