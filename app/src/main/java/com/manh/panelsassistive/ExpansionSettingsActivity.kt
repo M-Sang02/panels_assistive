@@ -37,10 +37,11 @@ class ExpansionSettingsActivity : Activity() {
         root.addView(GlassUi.pageHeader(
             this,
             "Bảng mở rộng",
-            "Chọn thanh hiển thị, nút chế độ chuông, thứ tự và lối tắt."
+            "Chọn thanh hiển thị, nút chế độ chuông, nút nhanh và lối tắt."
         ))
         root.addView(sliderCard())
         root.addView(ringerCard())
+        root.addView(quickToggleCard())
         root.addView(shortcutCard())
         // render() runs on every toggle; a fresh ScrollView would jump to the
         // top, so keep the reader where they were.
@@ -214,6 +215,98 @@ class ExpansionSettingsActivity : Activity() {
             grid.addView(row)
         }
         addView(grid)
+    }
+
+    /** Two quick buttons flanking the ringer pill; sits right below the ringer settings. */
+    private fun quickToggleCard(): LinearLayout = GlassUi.glassCard(this).apply {
+        addView(cardHeader("zap", "Lối tắt cạnh nút chuông"))
+        addView(hint("Mỗi bên nút chế độ chuông có một nút nhanh. Nhấn để chọn, dùng nút mũi tên để đổi chỗ hai bên hoặc thùng rác để xoá."))
+        val slots = AppPrefs.expansionQuickToggles(this@ExpansionSettingsActivity)
+        slots.forEachIndexed { index, key ->
+            val row = LinearLayout(this@ExpansionSettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(6), dp(6), dp(6))
+                background = GlassUi.glassSurface(this@ExpansionSettingsActivity, 14)
+                contentDescription = key?.let { quickLabel(it) } ?: "Nút nhanh bên ${quickSide(index)}"
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { pickQuickToggle(index) }
+                addView(
+                    LucideGlyphView(
+                        this@ExpansionSettingsActivity,
+                        key?.let { quickGlyph(it) } ?: "plus",
+                        if (key != null) GlassUi.ACCENT else GlassUi.TEXT_MUTED
+                    ),
+                    LinearLayout.LayoutParams(dp(20), dp(20))
+                )
+                addView(TextView(this@ExpansionSettingsActivity).apply {
+                    text = key?.let { quickLabel(it) } ?: "Thêm nút bên ${quickSide(index)}"
+                    textSize = 14f
+                    setTextColor(if (key != null) GlassUi.TEXT_PRIMARY else GlassUi.TEXT_MUTED)
+                    setPadding(dp(10), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (key != null) {
+                    addView(glyphButton("arrow-left-right", "Đổi chỗ hai bên") { swapQuickToggles() })
+                    addView(glyphButton("trash-2", "Xoá nút nhanh") {
+                        AppPrefs.setExpansionQuickToggle(this@ExpansionSettingsActivity, index, null)
+                        render()
+                    })
+                }
+            }
+            row.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(46)
+            ).apply { topMargin = dp(6) }
+            addView(row)
+        }
+    }
+
+    private fun pickQuickToggle(slot: Int) {
+        val current = AppPrefs.expansionQuickToggles(this).getOrNull(slot)
+        val items = AppPrefs.QUICK_TOGGLE_KEYS.map { key ->
+            GlassDialogs.Item(
+                id = key,
+                label = quickLabel(key),
+                glyph = quickGlyph(key),
+                selected = key == current
+            )
+        }
+        GlassDialogs.show(
+            this,
+            "Chọn nút nhanh",
+            items,
+            subtitle = "Nút bên ${quickSide(slot)} cạnh chế độ chuông"
+        ) { item ->
+            AppPrefs.setExpansionQuickToggle(this, slot, item.id)
+            render()
+        }
+    }
+
+    private fun swapQuickToggles() {
+        val slots = AppPrefs.expansionQuickToggles(this)
+        val left = slots.getOrNull(0)
+        val right = slots.getOrNull(1)
+        AppPrefs.setExpansionQuickToggle(this, 0, right)
+        AppPrefs.setExpansionQuickToggle(this, 1, left)
+        render()
+    }
+
+    private fun quickSide(index: Int) = if (index == 0) "trái" else "phải"
+
+    private fun quickLabel(key: String) = when (key) {
+        "auto_brightness" -> "Bật/tắt sáng tự động"
+        "media_play_pause" -> "Tiếp tục/tạm dừng nhạc"
+        "torch" -> "Bật/tắt đèn"
+        "auto_rotate" -> "Bật/tắt xoay"
+        else -> "Bật/tắt ánh sáng đêm"
+    }
+
+    private fun quickGlyph(key: String) = when (key) {
+        "auto_brightness" -> "sun-medium"
+        "media_play_pause" -> "play"
+        "torch" -> "flashlight"
+        "auto_rotate" -> "rotate-cw"
+        else -> "moon"
     }
 
     private fun launchPicker(slot: Int) {

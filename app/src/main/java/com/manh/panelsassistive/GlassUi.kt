@@ -42,6 +42,11 @@ object GlassUi {
         private set
     var SLIDER_COLOR = ACCENT
         private set
+    var SLIDER_FILL = ACCENT
+        private set
+    /** User-picked slider opacity in 0..1, also dims the empty track tone. */
+    var SLIDER_OPACITY = 1f
+        private set
     var ICON_COLOR = ACCENT
         private set
     var PAGE_COLOR = 0xFF091422.toInt()
@@ -77,6 +82,9 @@ object GlassUi {
             TEXT_MUTED = 0xFF7E8896.toInt()
         }
         SLIDER_COLOR = AppPrefs.themeSliderColor(context).takeIf { it != 0 } ?: theme.accent
+        // Same bar colour, faded by the user-picked transparency.
+        SLIDER_OPACITY = AppPrefs.themeSliderOpacity(context).coerceIn(20, 100) / 100f
+        SLIDER_FILL = withAlpha(SLIDER_COLOR, SLIDER_OPACITY)
         ICON_COLOR = AppPrefs.themeIconColor(context).takeIf { it != 0 } ?: theme.accent
     }
 
@@ -295,7 +303,7 @@ object GlassUi {
 
     fun slider(context: Context): SeekBar = SeekBar(context).apply {
         splitTrack = false
-        progressTintList = ColorStateList.valueOf(SLIDER_COLOR)
+        progressTintList = ColorStateList.valueOf(SLIDER_FILL)
         progressBackgroundTintList = ColorStateList.valueOf(Color.argb(40, 255, 255, 255))
         thumbTintList = ColorStateList.valueOf(SLIDER_COLOR)
     }

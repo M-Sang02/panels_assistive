@@ -1322,9 +1322,11 @@ class FloatBallService : Service() {
         val sliderKeys = AppPrefs.expansionSliders(this)
         val ringerChoices = AppPrefs.expansionRingerModes(this).filter { it.enabled }
         val showRinger = audio != null && ringerChoices.isNotEmpty()
+        val quickToggles = AppPrefs.expansionQuickToggles(this)
+        val showModeRow = showRinger || quickToggles.any { it != null }
         val widthDp = (28 + 50 * sliderKeys.size).coerceIn(200, 390)
-        // Icon row + 172dp bars + panel padding, plus the mode pill when shown.
-        val baseHeightDp = 229 + if (showRinger) 48 else 0
+        // Icon row + 172dp bars + panel padding, plus the mode row when shown.
+        val baseHeightDp = 229 + if (showModeRow) 48 else 0
 
         // Bar order and visibility come from Cài đặt → Bảng mở rộng; media is last
         // by default so it sits at the far right edge of the panel.
@@ -1376,9 +1378,34 @@ class FloatBallService : Service() {
             )
         }
         panel.addView(volumeRows)
-        if (audio != null && ringerChoices.isNotEmpty()) {
+        // Ringer pill flanked by the two optional quick buttons
+        // (Cài đặt → Bảng mở rộng → Lối tắt cạnh nút chuông).
+        if (showModeRow) {
+            val leftKey = quickToggles.getOrNull(0)
+            val rightKey = quickToggles.getOrNull(1)
+            val modeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            if (leftKey != null) {
+                modeRow.addView(
+                    quickToggleButton(leftKey),
+                    LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(8) }
+                )
+            }
+            if (showRinger && audio != null) {
+                modeRow.addView(
+                    ringerModePill(audio, ringerChoices),
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply {
+                        if (rightKey != null) marginEnd = dp(8)
+                    }
+                )
+            }
+            if (rightKey != null) {
+                modeRow.addView(quickToggleButton(rightKey), LinearLayout.LayoutParams(dp(36), dp(36)))
+            }
             panel.addView(
-                ringerModePill(audio, ringerChoices),
+                modeRow,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply {
                     topMargin = dp(12)
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1571,6 +1598,94 @@ class FloatBallService : Service() {
         }
         refresh()
         return pill
+    }
+
+    /** One circular glass button beside the ringer pill; accent fill marks the ON state. */
+    private fun quickToggleButton(key: String): FrameLayout {
+        val icon = LucideGlyphView(this, quickToggleGlyph(key), GlassUi.ICON_COLOR)
+        val button = FrameLayout(this).apply {
+            contentDescription = quickToggleLabel(key)
+            isClickable = true
+            isFocusable = true
+            addView(icon, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        }
+        fun refresh() {
+            val on = quickToggleActive(key)
+            button.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (on) GlassUi.SLIDER_COLOR else Color.argb(42, 235, 244, 255))
+                setStroke(dp(1), if (on) Color.TRANSPARENT else Color.argb(46, 235, 244, 255))
+            }
+            icon.setIconName(quickToggleGlyph(key))
+            icon.setIconColor(if (on) Color.rgb(10, 20, 30) else GlassUi.ICON_COLOR)
+        }
+        button.setOnClickListener {
+            runQuickToggle(key)
+            refresh()
+            // Night Light is written through Shizuku on a worker thread, so the
+            // secure setting needs a moment before it reads back as ON.
+            handler.postDelayed({ refresh() }, 420)
+        }
+        refresh()
+        return button
+    }
+
+    private fun quickToggleActive(key: String): Boolean = when (key) {
+        "auto_brightness" -> isAutoBrightness()
+        "media_play_pause" ->
+            getSystemService(android.media.AudioManager::class.java)?.isMusicActive == true
+        "torch" -> torchOn
+        "auto_rotate" -> try {
+            Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        } catch (_: Exception) { false }
+        "night_light" -> isNightLight()
+        else -> false
+    }
+
+    private fun quickToggleGlyph(key: String): String = when (key) {
+        "auto_brightness" -> if (quickToggleActive(key)) "sun-medium" else "sun"
+        "media_play_pause" -> if (quickToggleActive(key)) "pause" else "play"
+        "torch" -> "flashlight"
+        "auto_rotate" -> "rotate-cw"
+        "night_light" -> "moon"
+        else -> "zap"
+    }
+
+    private fun quickToggleLabel(key: String): String = when (key) {
+        "auto_brightness" -> "Sáng tự động"
+        "media_play_pause" -> "Phát hoặc tạm dừng nhạc"
+        "torch" -> "Đèn pin"
+        "auto_rotate" -> "Xoay màn hình"
+        "night_light" -> "Ánh sáng đêm"
+        else -> "Lối tắt nhanh"
+    }
+
+    private fun runQuickToggle(key: String) {
+        when (key) {
+            "auto_brightness" -> setAutoBrightness(!isAutoBrightness())
+            "media_play_pause" ->
+                WidgetMedia.dispatchKey(this, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "torch" -> performFlashlightToggle()
+            "auto_rotate" -> {
+                if (!Settings.System.canWrite(this)) {
+                    promptBrightnessPermission()
+                    return
+                }
+                try {
+                    val auto = Settings.System.getInt(
+                        contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0
+                    ) == 1
+                    Settings.System.putInt(
+                        contentResolver,
+                        Settings.System.ACCELEROMETER_ROTATION,
+                        if (auto) 0 else 1
+                    )
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to toggle auto-rotate", error)
+                }
+            }
+            "night_light" -> setNightLight(!isNightLight())
+        }
     }
 
     /**
@@ -1827,11 +1942,13 @@ class FloatBallService : Service() {
         private val margin = 6f * density
         private val handleHalf = 1.4f * density
         private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = GlassUi.withAlpha(GlassUi.SLIDER_COLOR, 0.26f)
+            // The empty tone fades together with the fill transparency.
+            color = GlassUi.withAlpha(GlassUi.SLIDER_COLOR, 0.26f * GlassUi.SLIDER_OPACITY)
         }
-        private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassUi.SLIDER_COLOR }
+        private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = GlassUi.SLIDER_FILL }
         private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(240, 255, 255, 255)
+            // Soft translucent crossbar, closer to the misty top half tone.
+            color = Color.argb(105, 255, 255, 255)
         }
         private var value = initialProgress.coerceIn(0, maximum)
         private var tracking = false

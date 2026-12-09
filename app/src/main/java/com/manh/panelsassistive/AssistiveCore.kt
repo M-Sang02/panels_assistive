@@ -249,6 +249,7 @@ object AppPrefs {
     private const val KEY_THEME_TEXT = "app_theme_text"
     private const val KEY_THEME_ICON = "app_theme_icon"
     private const val KEY_THEME_SLIDER = "app_theme_slider"
+    private const val KEY_THEME_SLIDER_ALPHA = "app_theme_slider_alpha"
     private const val KEY_SHARED_PANEL_COLOR = "shared_panel_color"
     private const val KEY_SHARED_PANEL_OPACITY = "shared_panel_opacity"
     private const val KEY_SHARED_PANEL_CORNER = "shared_panel_corner"
@@ -285,6 +286,7 @@ object AppPrefs {
     const val WIDGET_NO_APP = "__none__"
     private const val KEY_EXPANSION_SLIDERS = "expansion_sliders"
     private const val KEY_EXPANSION_RINGER = "expansion_ringer_modes"
+    private const val KEY_EXPANSION_QUICK_TOGGLES = "expansion_quick_toggles"
     private const val KEY_EXPANSION_AUTO_CLOSE = "expansion_auto_close_shortcut"
     private const val KEY_PANEL_LABELS = "panel_labels"
     private const val KEY_PANEL_MOVE_STEP = "panel_move_step"
@@ -522,6 +524,30 @@ object AppPrefs {
             .putString(KEY_EXPANSION_RINGER, ordered.joinToString(",") {
                 "${it.key}:${if (it.enabled) 1 else 0}"
             })
+            .apply()
+    }
+
+    /** Quick buttons that flank the ringer pill: one slot per side, null = empty side. */
+    val QUICK_TOGGLE_KEYS = listOf(
+        "auto_brightness", "media_play_pause", "torch", "auto_rotate", "night_light"
+    )
+    const val EXPANSION_QUICK_TOGGLE_SLOTS = 2
+
+    fun expansionQuickToggles(context: Context): List<String?> {
+        val saved = store(context).getString(KEY_EXPANSION_QUICK_TOGGLES, null)
+            ?: return List(EXPANSION_QUICK_TOGGLE_SLOTS) { null }
+        val parts = saved.split(',')
+        return List(EXPANSION_QUICK_TOGGLE_SLOTS) { index ->
+            parts.getOrNull(index)?.takeIf { it in QUICK_TOGGLE_KEYS }
+        }
+    }
+
+    fun setExpansionQuickToggle(context: Context, index: Int, key: String?) {
+        require(index in 0 until EXPANSION_QUICK_TOGGLE_SLOTS)
+        val items = expansionQuickToggles(context).toMutableList()
+        items[index] = key?.takeIf { it in QUICK_TOGGLE_KEYS }
+        store(context).edit()
+            .putString(KEY_EXPANSION_QUICK_TOGGLES, items.joinToString(",") { it ?: "" })
             .apply()
     }
 
@@ -1524,6 +1550,14 @@ object AppPrefs {
         store(context).edit().putInt(KEY_THEME_SLIDER, color).apply()
     }
 
+    /** Opacity of the slider fills in percent; 100 keeps the solid bar. */
+    fun themeSliderOpacity(context: Context): Int =
+        store(context).getInt(KEY_THEME_SLIDER_ALPHA, 100).coerceIn(20, 100)
+
+    fun setThemeSliderOpacity(context: Context, value: Int) {
+        store(context).edit().putInt(KEY_THEME_SLIDER_ALPHA, value.coerceIn(20, 100)).apply()
+    }
+
     /** Drops the free-picked accent and the three detail colours. */
     fun resetThemeColors(context: Context) {
         store(context).edit()
@@ -1532,6 +1566,7 @@ object AppPrefs {
             .remove(KEY_THEME_TEXT)
             .remove(KEY_THEME_ICON)
             .remove(KEY_THEME_SLIDER)
+            .remove(KEY_THEME_SLIDER_ALPHA)
             .apply()
     }
 
