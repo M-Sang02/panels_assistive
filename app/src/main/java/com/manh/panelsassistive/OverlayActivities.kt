@@ -645,7 +645,8 @@ class PanelsHomeActivity : Activity() {
         Thread {
             val seen = HashSet<String>()
             val items = runCatching { LauncherShortcut.queryAll(this) }
-                .getOrDefault(emptyList())
+                .getOrNull()
+                .orEmpty()
                 .sortedBy { it.packageName }
                 .mapNotNull { info ->
                     val label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
@@ -693,7 +694,7 @@ class PanelsHomeActivity : Activity() {
 
     private fun addWidget() {
         val manager = AppWidgetManager.getInstance(this)
-        val providers = runCatching { manager.installedProviders }.getOrDefault(emptyList())
+        val providers = runCatching { manager.installedProviders }.getOrNull().orEmpty()
         if (providers.isEmpty()) {
             Toast.makeText(this, "Không có widget nào cài trên máy", Toast.LENGTH_SHORT).show()
             return
